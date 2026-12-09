@@ -136,7 +136,7 @@ async function prepare() {
     await tool(host, threadId, 'set_product_image_edit_status', { id: jobId, status: 'submitted' });
     const inputs = (await tool(host, threadId, 'read_product_image_edit', { id: jobId })).structuredContent;
     const candidatePath = path.join(path.dirname(inputs.files['source.png']), 'candidate.png');
-    await fs.writeFile(candidatePath, png);
+    await sharp({ create: { width: 64, height: 64, channels: 3, background: '#36a36f' } }).png().toFile(candidatePath);
     const { output } = (await tool(host, threadId, 'finish_product_image_edit', { id: jobId, candidatePath })).structuredContent;
     outputHash = getSha(await fs.readFile(output));
     before = (await tool(host, threadId, 'get_product_image_edit', { id: jobId })).structuredContent;
