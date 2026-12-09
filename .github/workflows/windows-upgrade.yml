@@ -31,11 +31,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh auth setup-git --hostname github.com
-      - name: Verify local migration and startup upgrade
+      - name: Verify old record migration
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_VERSION: ${{ inputs.expected_version }}
         run: |
-          & .\plugins\product-image-annotation\bin\node.exe .\test\windows-upgrade.cjs
+          & .\plugins\product-image-annotation\bin\node.exe .\test\windows-upgrade.cjs prepare
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Restart Codex and verify GitHub auto-update
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          & .\plugins\product-image-annotation\bin\node.exe .\test\windows-upgrade.cjs verify
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

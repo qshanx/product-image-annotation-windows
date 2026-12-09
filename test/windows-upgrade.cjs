@@ -86,7 +86,23 @@ async function checkVersion(host, threadId, version) {
   assert.equal(status.find(entry => entry.name === server)?.serverInfo?.version, version);
 }
 
-async function run() {
+const recordFile = path.join(process.env.RUNNER_TEMP || tmpdir(), 'annotation-windows-upgrade.json');
+
+async function verifyRecord({ fixture, threadId, jobId, before, outputHash }, version) {
+  const host = await startAppServer(fixture);
+  try {
+    await host.rpc('thread/resume', { threadId });
+    await checkVersion(host, threadId, version);
+    const after = (await tool(host, threadId, 'get_product_image_edit', { id: jobId })).structuredContent;
+    assert.deepEqual(after, before);
+    const download = (await tool(host, threadId, 'get_product_image_edit_asset', { id: jobId, asset: 'result', mode: 'download' })).content[0].resource;
+    assert.equal(getSha(Buffer.from(download.blob, 'base64')), outputHash);
+  } finally {
+    await host.close();
+  }
+}
+
+async function prepare() {
   assert.equal(process.platform, 'win32');
   assert.ok(expected && expected !== currentVersion, 'Dispatch at the old version before publishing the expected update.');
   const fixture = await fs.mkdtemp(path.join(tmpdir(), 'codex-plugin-windows-'));
@@ -129,32 +145,25 @@ async function run() {
     await host.close();
   }
 
-  async function verifyRecord(afterVersion) {
-    host = await startAppServer(fixture);
-    try {
-      await host.rpc('thread/resume', { threadId });
-      await checkVersion(host, threadId, afterVersion);
-      const after = (await tool(host, threadId, 'get_product_image_edit', { id: jobId })).structuredContent;
-      assert.deepEqual(after, before);
-      const download = (await tool(host, threadId, 'get_product_image_edit_asset', { id: jobId, asset: 'result', mode: 'download' })).content[0].resource;
-      assert.equal(getSha(Buffer.from(download.blob, 'base64')), outputHash);
-    } finally {
-      await host.close();
-    }
-  }
-
   const base = revision();
-  assert.equal(base, process.env.GITHUB_SHA, 'The baseline workflow must start before the release branch changes.');
+  assert.equal(base, process.env.GITHUB_SHA, 'Run the baseline before updating the GitHub branch.');
   migrate('codex.exe');
-  await verifyRecord(currentVersion);
-  console.log('BASE_READY Local migration passed. Previous record and downloadable PNG are intact.');
+  const state = { fixture, profile, threadId, jobId, before, outputHash, base };
+  await verifyRecord(state, currentVersion);
+  await fs.writeFile(recordFile, JSON.stringify(state));
+  console.log('Local migration passed with unchanged prior record and PNG.');
+}
 
+async function verifyStartup() {
+  const state = JSON.parse(await fs.readFile(recordFile, 'utf8'));
+  const { base, profile, fixture, outputHash } = state;
+  process.env.CODEX_HOME = profile;
   const deadline = Date.now() + 8 * 60 * 1000;
   while (revision() === base) {
     assert.ok(Date.now() < deadline, 'No GitHub update arrived.');
     await sleep(5000);
   }
-  host = await startAppServer(fixture);
+  const host = await startAppServer(fixture);
   try {
     const manifest = path.join(profile, 'plugins', 'cache', catalog, plugin, expected, 'plugin.json');
     const updateDeadline = Date.now() + 120000;
@@ -166,9 +175,9 @@ async function run() {
   } finally {
     await host.close();
   }
-  await verifyRecord(expected);
+  await verifyRecord(state, expected);
   console.log(JSON.stringify({ platform: process.platform, arch: process.arch, from: currentVersion, to: expected,
     migrated: true, startupUpdate: true, priorRecordIdentical: true, priorDownloadSHA256: outputHash }));
 }
 
-run().catch(error => { console.error(error); process.exitCode = 1; });
+(process.argv[2] === 'prepare' ? prepare() : verifyStartup()).catch(error => { console.error(error); process.exitCode = 1; });
