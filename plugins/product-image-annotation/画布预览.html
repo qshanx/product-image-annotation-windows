@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>商品图标注</title>
+<style>
+:root{color-scheme:light dark;--paper:#fff;--shelf:#f7f8f6;--stage:#ebeeeb;--line:#dce3de;--ink:#202923;--muted:#52635a;--accent:#115b45;--on-accent:#fff;--active:#def1e7;--error:#9a3527;--ring:#26806a;font:14px/1.5 system-ui,-apple-system,sans-serif;color:var(--ink);background:var(--paper)}
+:root[data-theme=dark]{color-scheme:dark;--paper:#202621;--shelf:#282f29;--stage:#191d1a;--line:#3c4b40;--ink:#edf3ed;--muted:#acbaae;--accent:#97dfb9;--on-accent:#15251b;--active:#2c4b39;--error:#ffb6a8;--ring:#9fe9c0}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid transparent;border-radius:8px;background:transparent;min-height:38px;padding:6px 10px;white-space:nowrap;transition:background-color 120ms ease,border-color 120ms ease}
+button:hover:not(:disabled){background:var(--active)}
+button:active:not(:disabled){filter:brightness(.90)}
+button:disabled{opacity:.55;cursor:default}
+button:focus-visible,a:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+button[aria-pressed=true]{background:var(--active);border-color:var(--ring);font-weight:620}
+.primary{color:var(--on-accent);background:var(--accent);font-weight:640;padding-inline:14px}
+.primary:hover:not(:disabled){background:var(--accent);filter:brightness(1.09)}
+.outline{border-color:var(--line)}
+.quiet{color:var(--muted)}
+.small{font-size:12px;color:var(--muted)}
+.error{color:var(--error)}
+h1,h2,p{margin:0}
+h1{font-size:16px;font-weight:680}
+h2{font-size:13px;font-weight:650}
+header.top{position:sticky;z-index:3;top:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--paper)}
+header.top .identity{min-width:0}
+header.top .actions{display:flex;align-items:center;gap:5px}
+#fileName{display:block;max-width:55vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+main{padding:14px 16px 16px}
+.empty{display:grid;place-items:center;align-content:center;gap:10px;width:100%;min-height:clamp(200px,55dvh,500px);border:1px dashed var(--ring);border-radius:12px;background:var(--shelf);text-align:center;padding:24px;white-space:normal}
+.empty strong{font-size:17px;display:block;font-weight:650;margin-bottom:3px}
+.empty span{color:var(--muted);font-size:13px}
+body[data-drag] :is(.empty,.viewport){outline:2px solid var(--ring);outline-offset:-2px;background:var(--active)}
+.toolbar,.board-controls{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 10px;align-items:center}
+.toolbar{margin-bottom:8px}
+.toolbar .group,.segmented,.zoom-controls{display:inline-flex;align-items:center;gap:2px}
+.toolbar .draw-tools{padding:2px;background:var(--shelf);border:1px solid var(--line);border-radius:11px}
+.toolbar .draw-tools button{padding-inline:9px}
+.toolbar .edit-actions button,.zoom-controls button{min-width:38px;padding-inline:7px}
+.toolbar .icon-button{font:22px/1 system-ui,sans-serif}
+.toolbar .icon-button:disabled{opacity:.38}
+.zoom-controls{flex:none}
+.zoom-controls output{min-width:36px;line-height:1;display:inline-block;text-align:center;font-size:12px;font-variant-numeric:tabular-nums}
+.size{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;min-height:37px}
+.size input{width:84px;accent-color:var(--accent)}
+#moreMenu{margin:0;min-width:126px;max-width:calc(100% - 20px);padding:4px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);box-shadow:0 2px 8px #192b2226}
+#moreMenu button{display:block;width:100%;text-align:left}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(172px,230px);gap:12px;align-items:start}
+.board{min-width:0}
+.viewport,.run-image{position:relative;overflow:auto;overscroll-behavior:contain;background-color:var(--stage);border:1px solid var(--line);border-radius:10px;height:clamp(224px,calc(100dvh - 185px),850px);scrollbar-width:thin}
+.viewport{touch-action:none;overflow-anchor:none}
+.viewport .center{min-width:100%;width:max-content;min-height:100%;display:grid;place-items:center}
+.sheet{position:relative}
+.sheet img{display:block;width:100%;height:auto;user-select:none}
+.sheet canvas,.markers,.target-handles{position:absolute;inset:0;width:100%;height:100%}
+.sheet canvas{touch-action:none;cursor:crosshair}
+.viewport[data-pan] canvas{cursor:grab}
+.viewport[data-panning],.viewport[data-panning] canvas,.viewport[data-pinching] canvas{cursor:grabbing}
+.markers,.target-handles{pointer-events:none}
+.marker,.handle{position:absolute;min-height:0;width:24px;height:24px;padding:0;pointer-events:auto;transform:translate(-50%,-50%);border-radius:100%;touch-action:none}
+.marker{background:#114a3e;color:white;border:1.5px solid #fff;font-size:11px;font-weight:700;box-shadow:0 1px 4px #17251e50}
+.marker:hover:not(:disabled),.marker[aria-pressed=true]{background:#e0fff0;color:#0b4935;border-color:#084934}
+.handle{display:grid;place-items:center;background:transparent;cursor:grab}
+.handle::after{content:"";width:10px;height:10px;border:2px solid #127259;background:white;border-radius:3px;box-shadow:0 1px 2px #0005}
+.handle:hover:not(:disabled),.handle:active:not(:disabled){background:transparent}
+.handle:hover::after,.handle:focus-visible::after{border-color:#073a2c;background:#a3efd1}
+.handle:active{cursor:grabbing}
+.viewport[data-pan] :is(.marker,.handle),.viewport[data-pinching] :is(.marker,.handle){pointer-events:none}
+.board-controls{min-height:42px;padding-top:3px}
+.board-controls .hint{flex:1 1 120px;color:var(--muted);font-size:12px;padding-left:1px;min-width:0}
+.size-slot:empty,.size-slot:has(.size[hidden]){display:none}
+#noteSize .size{min-height:31px}
+#noteSize .size input{width:100%;max-width:170px}
+.inspector{min-width:0;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--shelf)}
+.inspector .section-head{display:flex;justify-content:space-between;gap:6px;align-items:center}
+.inspector .section-head output{font-size:12px;color:var(--muted)}
+#notes{display:grid;gap:4px;max-height:172px;overflow:auto;margin:8px 0 0;padding:0;list-style:none}
+#notes button{min-height:35px;display:flex;align-items:center;gap:6px;text-align:left;width:100%;white-space:normal;padding:5px 7px}
+#notes button span+span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.num{display:grid;place-items:center;flex:none;width:19px;height:19px;border-radius:50%;background:var(--active);color:var(--accent);font-size:11px;font-weight:700}
+#noNotes{margin-top:7px}
+#notePanel{border-top:1px solid var(--line);padding-top:9px;margin-top:8px}
+textarea,input[type=text]{border:1px solid var(--line);border-radius:7px;background:var(--paper);padding:7px 8px;width:100%;min-width:0}
+textarea{resize:vertical;min-height:64px;max-height:180px;margin-top:4px}
+.note-actions{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:3px}
+.note-actions button{font-size:12px;min-height:36px;padding:5px 8px}
+.note-actions .done{background:var(--active);color:var(--accent);font-weight:650}
+.note-actions .done:hover{border-color:var(--ring)}
+.reference{border-top:1px solid var(--line);padding-top:6px;margin-top:10px}
+#referenceCard{display:flex;align-items:center;min-width:0;gap:6px}
+#referenceCard img{width:34px;height:34px;object-fit:contain;border:1px solid var(--line);border-radius:5px;background:var(--paper)}
+#referenceName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.notice{padding:9px 0 0;overflow-wrap:anywhere;color:var(--muted);font-size:13px}
+.notice[data-error]{color:var(--error)}
+.run-head{display:flex;align-items:start;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.status-pill{display:inline-flex;align-items:center;border-radius:100px;background:var(--active);color:var(--accent);font-size:12px;font-weight:650;padding:4px 9px}
+.status-pill[data-state=failed]{color:var(--error);background:var(--shelf)}
+.run-image{display:grid;place-items:center;overflow:hidden;height:clamp(224px,calc(100dvh - 226px),850px)}
+.run-sheet{position:relative;display:grid;width:100%;height:100%;isolation:isolate}
+.run-sheet img{display:block;width:100%;height:100%;object-fit:contain;min-width:0;min-height:0;user-select:none}
+.comparison{position:absolute;inset:0;--split:50%}
+.comparison img{clip-path:inset(0 calc(100% - var(--split)) 0 0);pointer-events:none}
+.comparison input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;appearance:none;touch-action:none}
+.comparison input::-webkit-slider-thumb{appearance:none;width:1px;height:42px}
+.comparison input::-moz-range-thumb{width:1px;height:42px;border:0}
+.divider{position:absolute;left:var(--split);inset-block:0;width:2px;background:white;box-shadow:0 0 0 1px #102a2559;pointer-events:none}
+.divider span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;background:var(--paper);color:var(--ink);width:42px;height:38px;border-radius:10px;border:1px solid var(--line);font-size:18px;font-weight:680}
+.comparison input:focus-visible + .divider span{outline:2px solid var(--ring);outline-offset:2px}
+.compare-tag{position:absolute;top:8px;padding:3px 7px;border-radius:6px;background:#182922e0;color:white;font-size:11px;pointer-events:none}
+.compare-tag.before{left:8px}.compare-tag.after{right:8px}
+.run-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+#runNotes{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 10px;padding-left:19px;max-height:180px;overflow:auto}
+#runId{overflow-wrap:anywhere;font:11px/1.5 ui-monospace,monospace;color:var(--muted);user-select:all}
+#runRef img{width:100%;max-height:96px;object-fit:contain}
+dialog{width:min(440px,calc(100% - 24px));max-height:85dvh;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);padding:15px}
+dialog::backdrop{background:#10251e72}
+.dialog-head,.dialog-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dialog-head{margin-bottom:10px}
+#historyList{display:grid;gap:6px;margin-bottom:14px}
+#historyList button{display:flex;align-items:center;gap:6px;justify-content:space-between;width:100%;border:1px solid var(--line);text-align:left}
+#historyList button span:first-child{overflow:hidden;text-overflow:ellipsis;min-width:0}
+#findForm{display:flex;gap:6px}
+@media(prefers-color-scheme:dark){
+  :root:not([data-theme=light]){--paper:#202621;--shelf:#282f29;--stage:#191d1a;--line:#3c4b40;--ink:#edf3ed;--muted:#acbaae;--accent:#97dfb9;--on-accent:#15251b;--active:#2c4b39;--error:#ffb6a8;--ring:#9fe9c0}
+}
+@media(max-width:610px){
+  main{padding:11px}
+  header.top{padding:8px 11px}
+  .layout{grid-template-columns:minmax(0,1fr);gap:8px}
+  .viewport,.run-image{height:clamp(210px,56dvh,580px)}
+  .toolbar{gap:3px 4px}
+  .toolbar .draw-tools button{padding-inline:7px}
+  #editor #notes{display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin;margin-top:5px}
+  #editor #notes li{min-width:0;flex:0 0 auto;max-width:78%}
+  #editor #notes button{max-width:100%}
+  #notePanel{position:fixed;z-index:4;left:10px;right:10px;bottom:calc(var(--keyboard-inset,0px) + max(10px,env(safe-area-inset-bottom,0px)));margin:0;padding:10px 12px 8px;border:1px solid var(--line);border-radius:12px;background:var(--paper);box-shadow:0 2px 8px #192b2226}
+  #notePanel[data-top]{top:var(--dock-top);bottom:auto}
+  #notePanel textarea{min-height:52px;max-height:116px}
+  #fileName{max-width:36vw}
+}
+@media(pointer:coarse){
+  button,.toolbar button{min-height:44px;min-width:44px}
+  .marker,.handle{min-width:0;min-height:0}
+  .marker::before,.handle::before{content:"";position:absolute;inset:-8px}
+  #notePanel textarea{font-size:16px}
+}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="identity"><h1>商品图标注</h1><span id="fileName" class="small" hidden></span></div>
+  <div class="actions">
+    <button type="button" id="historyButton" class="outline" hidden>修图记录</button>
+    <button type="button" id="primary" class="primary" hidden></button>
+  </div>
+</header>
+<main>
+  <p id="previewOnly" class="notice" hidden>本地预览。要发送修改，请在 Codex 对话用「商品图标注」插件打开正式画布。</p>
+  <input type="file" id="upload" accept="image/png,image/jpeg,image/webp" hidden>
+  <input type="file" id="referenceUpload" accept="image/png,image/jpeg,image/webp" hidden>
+  <section id="empty" aria-label="打开商品图">
+    <button type="button" id="drop" class="empty"><strong>拖入商品图</strong><span>点击选择，或粘贴图片</span><small class="small">PNG、JPG、WebP · 8 MB 以内</small></button>
+  </section>
+  <section id="editor" aria-label="标注商品图" hidden>
+    <div class="toolbar" aria-label="画布工具">
+      <div class="group draw-tools" role="group" aria-label="选区工具">
+        <button type="button" data-tool="rectangle" aria-pressed="true">框选</button>
+        <button type="button" data-tool="brush" aria-pressed="false">涂选</button>
+        <button type="button" data-tool="arrow" aria-pressed="false" title="点选或拖出箭头">指向</button>
+        <button type="button" data-tool="pan" aria-pressed="false">移动</button>
+      </div>
+      <div class="group edit-actions" role="group" aria-label="编辑">
+        <button type="button" id="undo" class="icon-button" aria-label="撤销" title="撤销 ⌘Z / Ctrl+Z">↶</button>
+        <button type="button" id="redo" class="icon-button" aria-label="重做" title="重做 ⇧⌘Z / Ctrl+Y">↷</button>
+        <button type="button" id="moreButton" class="outline" popovertarget="moreMenu">更多</button>
+      </div>
+      <div id="moreMenu" popover aria-label="更多图像操作">
+        <button type="button" id="whole">整图修改</button>
+        <button type="button" id="replace">换图</button>
+      </div>
+    </div>
+    <div class="layout">
+      <div class="board">
+        <div class="viewport" id="viewport" tabindex="0" aria-label="图片画布，双指或按住修饰键滚动缩放，空格拖动" aria-describedby="hint">
+          <div class="center">
+            <div class="sheet" id="sheet">
+              <img id="photo" alt="待修改的商品图" draggable="false">
+              <canvas id="canvas"></canvas>
+              <div class="markers" id="markers"></div>
+              <div class="target-handles" id="targetHandles"></div>
+            </div>
+          </div>
+        </div>
+        <div class="board-controls">
+          <p id="hint" class="hint"></p>
+          <div id="canvasSize" class="size-slot"><label id="sizeField" class="size" hidden><span id="sizeLabel">范围</span><input id="size" type="range" min="6" max="120" value="40"></label></div>
+          <div class="zoom-controls" role="group" aria-label="缩放">
+            <button type="button" id="zoomOut" aria-label="缩小">−</button>
+            <button type="button" id="fit" aria-label="适合窗口" title="适合窗口"><output id="zoom" aria-label="当前缩放">100%</output></button>
+            <button type="button" id="zoomIn" aria-label="放大">+</button>
+          </div>
+        </div>
+      </div>
+      <aside class="inspector" aria-label="图片批注">
+        <div class="section-head"><h2>修改范围</h2><output id="noteCount" aria-label="修改范围"></output></div>
+        <p id="noNotes" class="small">写一句就能改整图。局部修改可先圈位置。</p>
+        <div id="taskPanel">
+          <label id="taskLabel" for="taskText" class="small">修改要求</label>
+          <textarea id="taskText" rows="2" maxlength="500" placeholder="说说你想怎么改"></textarea>
+        </div>
+        <ol id="notes"></ol>
+        <div id="notePanel" role="region" aria-labelledby="noteLabel" hidden>
+          <label id="noteLabel" for="noteText" class="small">修改说明</label>
+          <textarea id="noteText" rows="2" maxlength="500" placeholder="这里要怎么改？"></textarea>
+          <div id="noteSize" class="size-slot"></div>
+          <div class="note-actions">
+            <div><button type="button" id="removeNote" class="quiet">删除</button><button type="button" id="reverse" hidden>反转箭头</button></div>
+            <button type="button" id="doneNote" class="done">完成</button>
+          </div>
+        </div>
+        <div class="reference">
+          <button id="addReference" type="button" title="可附 LOGO 原稿、色样或效果参考">＋ 参考图</button>
+          <div id="referenceCard" hidden><img id="referenceThumb" alt=""><span id="referenceName" class="small"></span><button id="removeReference" type="button" aria-label="移除参考图" class="quiet">移除</button></div>
+        </div>
+      </aside>
+    </div>
+  </section>
+  <section id="run" hidden aria-label="修图结果">
+    <div class="run-head">
+      <div><span id="runStatus" class="status-pill" role="status"></span><p id="runDetail" class="notice"></p></div>
+      <div class="segmented" id="compare" role="group" aria-label="对比原图和成图" hidden>
+        <button type="button" class="outline" id="showOriginal" aria-pressed="false">原图</button>
+        <button type="button" class="outline" id="showComparison" aria-pressed="false">对比</button>
+        <button type="button" class="outline" id="showResult" aria-pressed="true">成图</button>
+      </div>
+    </div>
+    <div class="layout">
+      <div class="board">
+        <div class="run-image" id="runImage">
+          <div class="run-sheet" id="runSheet">
+            <img id="runPhoto" alt="本单原图" draggable="false">
+            <div id="comparison" class="comparison" hidden>
+              <img id="comparisonOriginal" alt="" draggable="false">
+              <input id="compareSlider" type="range" min="0" max="100" value="50" aria-label="对比线，左侧为原图，右侧为成图">
+              <div class="divider" aria-hidden="true"><span>‹ ›</span></div>
+              <span class="compare-tag before" aria-hidden="true">原图</span><span class="compare-tag after" aria-hidden="true">成图</span>
+            </div>
+          </div>
+        </div>
+        <div class="run-actions">
+          <button type="button" id="refreshRun" class="outline">刷新状态</button>
+          <button type="button" id="retrySend" class="outline" hidden>重新发送</button>
+          <button type="button" id="editAgain" class="outline">修改原批注</button>
+          <button type="button" id="editResult" class="outline" hidden>在成图上继续</button>
+          <button type="button" id="newImage" class="quiet">新修一张</button>
+        </div>
+      </div>
+      <aside class="inspector">
+        <h2>本单批注</h2>
+        <ol id="runNotes"></ol>
+        <div id="runRef" class="reference" hidden><p class="small">参考图</p><img id="runRefImage" alt="本单参考图"></div>
+        <p id="runId"></p>
+      </aside>
+    </div>
+  </section>
+  <p id="notice" class="notice" role="status" hidden></p>
+</main>
+<dialog id="history" aria-labelledby="historyTitle">
+  <div class="dialog-head"><h2 id="historyTitle">修图记录</h2><form method="dialog"><button type="submit">关闭</button></form></div>
+  <div id="historyList"></div>
+  <form id="findForm"><input id="jobLookup" type="text" aria-label="标注单编号" placeholder="输入标注单编号" required><button type="submit" class="outline">找回</button></form>
+  <p id="historyMessage" class="notice" role="status"></p>
+</dialog>
+<dialog id="replaceDialog" aria-labelledby="replaceTitle">
+  <h2 id="replaceTitle">换一张图片</h2>
+  <p class="notice">当前图片有未发送的修改要求。换图会清除这份草稿。</p>
+  <form method="dialog" class="dialog-actions"><button value="cancel" autofocus>保留当前图</button><button class="primary" value="replace">换图</button></form>
+</dialog>
+<script src="./annotation.js" defer></script>
+</body>
+</html>

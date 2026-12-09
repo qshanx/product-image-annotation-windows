@@ -1,0 +1,20 @@
+{
+  "name": "product-image-preview",
+  "interface": {
+    "displayName": "商品图标注本地预览"
+  },
+  "plugins": [
+    {
+      "name": "product-image-annotation",
+      "source": {
+        "source": "local",
+        "path": "./plugins/product-image-annotation"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_USE"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

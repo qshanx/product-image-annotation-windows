@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "product_image_annotation": {
+      "type": "stdio",
+      "command": "./bin/node.exe",
+      "args": [
+        "${PLUGIN_ROOT}/backend.mjs"
+      ],
+      "env": {
+        "PRODUCT_IMAGE_DATA": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}

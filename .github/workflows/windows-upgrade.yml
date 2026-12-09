@@ -1,0 +1,41 @@
+name: Windows plugin upgrade
+on:
+  workflow_dispatch:
+    inputs:
+      expected_version:
+        description: Version expected after the Git marketplace updates
+        required: true
+        default: '0.4.3'
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install verified Codex test executable
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'codex-plugin-verification'
+          New-Item -ItemType Directory -Path $path | Out-Null
+          $exe = Join-Path $path 'codex.exe'
+          Invoke-WebRequest 'https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-x86_64-pc-windows-msvc.exe' -OutFile $exe
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne '69d0b85808aac67e80670ac1ef90f608957f8fb0460ecbb3c88c16d100c39403') {
+            throw 'Codex SHA256 mismatch'
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $path
+      - name: Configure ephemeral Git authentication
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git --hostname github.com
+      - name: Verify local migration and startup upgrade
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          & .\plugins\product-image-annotation\bin\node.exe .\test\windows-upgrade.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

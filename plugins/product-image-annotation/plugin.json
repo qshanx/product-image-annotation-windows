@@ -1,0 +1,15 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "product-image-annotation",
+  "version": "0.4.2",
+  "description": "在 Codex 对话内标注并修改商品图，对比和下载同一单的终稿。",
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true,
+      "interface": {
+        "displayName": "商品图标注",
+        "shortDescription": "点选或圈出商品细节，交给 Codex 修图，再对比和下载终稿。"
+      }
+    }
+  }
+}
