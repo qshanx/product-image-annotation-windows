@@ -34,10 +34,18 @@ function findCodex() {
     }
     candidates.push(join(local, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe'));
   }
-  return candidates.find(file => {
+  const isCodex = file => {
     const result = spawnSync(file, ['--version'], { encoding: 'utf8', timeout: 6000, windowsHide: true });
     return result.status === 0 && /^codex-cli\s/m.test(result.stdout ?? '');
-  });
+  };
+  const installed = candidates.find(isCodex);
+  if (installed) return installed;
+
+  const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const store = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command',
+    "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-AppxPackage -Name 'OpenAI.Codex' | ForEach-Object { Join-Path $_.InstallLocation 'app\\resources\\codex.exe' }",
+  ], { encoding: 'utf8', timeout: 10000, windowsHide: true });
+  if (store.status === 0) return store.stdout.trim().split(/\r?\n/).filter(Boolean).find(isCodex);
 }
 
 function sameGitSource(left, right) {
