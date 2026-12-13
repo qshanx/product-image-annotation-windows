@@ -9,7 +9,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 7
     steps:
-      - name: Download and verify the public v0.4.5 installer
+      - name: Download and verify the public v0.4.6 installer
         shell: pwsh
         run: |
           $qa = Join-Path $env:RUNNER_TEMP 'public-plugin-install'
@@ -18,8 +18,8 @@ jobs:
           $zip = Join-Path $qa 'Product-Image-Annotation-Windows-x64.zip'
           Invoke-WebRequest 'https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-x86_64-pc-windows-msvc.exe' -OutFile $cli
           if ((Get-FileHash $cli).Hash.ToLowerInvariant() -ne '69d0b85808aac67e80670ac1ef90f608957f8fb0460ecbb3c88c16d100c39403') { throw 'Codex SHA-256 mismatch' }
-          Invoke-WebRequest 'https://github.com/qshanx/product-image-annotation-windows/releases/download/v0.4.5/Product-Image-Annotation-Windows-x64.zip' -OutFile $zip
-          if ((Get-FileHash $zip).Hash.ToLowerInvariant() -ne '521404b9e08679edf704c7368e57245da24bebae69a8e36ea791e9cb33d31e1a') { throw 'Plugin ZIP SHA-256 mismatch' }
+          Invoke-WebRequest 'https://github.com/qshanx/product-image-annotation-windows/releases/download/v0.4.6/Product-Image-Annotation-Windows-x64.zip' -OutFile $zip
+          if ((Get-FileHash $zip).Hash.ToLowerInvariant() -ne 'ce7cf1178eec5fd201ea31743585b84d8fbe636d04a3d1bb5722b93dc336af36') { throw 'Plugin ZIP SHA-256 mismatch' }
           Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $qa 'extracted')
       - name: Install the downloaded package in a new Codex profile
         shell: pwsh
@@ -32,21 +32,30 @@ jobs:
           New-Item -ItemType Directory -Path $env:CODEX_HOME | Out-Null
           $entry = Get-ChildItem (Join-Path $qa 'extracted') -Filter 'Connect-Codex-GitHub-Updates.cmd' -Recurse -File | Select-Object -First 1
           Push-Location $entry.Directory.FullName
-          & .\bin\node.exe .\install\migrate.cjs --local
-          if ($LASTEXITCODE -ne 0) { throw 'Local installation failed' }
-          $local = (codex.exe plugin list --marketplace product-image-preview --json | ConvertFrom-Json).installed[0]
-          if ($local.version -ne '0.4.5' -or !$local.enabled -or $local.marketplaceSource.sourceType -ne 'local') { throw 'Local plugin not enabled' }
+          $standardPath = $env:Path
+          $env:Path = "$qa;$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          if (Get-Command git.exe -ErrorAction SilentlyContinue) { throw "Unexpected Git on PATH" }
+          $before = [Environment]::GetEnvironmentVariable('Path','User')
+          & .\Connect-Codex-GitHub-Updates.cmd
+          if ($LASTEXITCODE -ne 0) { throw 'No-Git setup failed' }
+          $after = [Environment]::GetEnvironmentVariable('Path','User')
+          if (!$after.StartsWith([string]$before) -or $after -notmatch 'ProductImageAnnotation') { throw 'User PATH mismatch' }
+          $env:Path += ";$after"
+          git --version
+          if ((Get-Command git.exe).Source -notlike '*ProductImageAnnotation*') { throw 'Expected persisted MinGit' }
+          $plugin = (codex.exe plugin list --marketplace product-image-preview --json | ConvertFrom-Json).installed[0]
+          if ($plugin.version -ne '0.4.6' -or !$plugin.enabled -or $plugin.marketplaceSource.sourceType -ne 'git') { throw 'No-Git first install is not connected' }
+          Write-Output "Public ZIP: one-click setup without existing Git passed."
+          $env:Path = $standardPath
           & .\bin\node.exe .\install\migrate.cjs
-          if ($LASTEXITCODE -ne 0) { throw 'Reconnect failed' }
-          $env:CODEX_HOME = Join-Path $qa 'clean-git-profile'
-          New-Item -ItemType Directory -Path $env:CODEX_HOME | Out-Null
-          & .\bin\node.exe .\install\migrate.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Existing Git repeat setup failed' }
+          if ([Environment]::GetEnvironmentVariable('Path','User') -ne $after) { throw 'User PATH was duplicated' }
           if ($LASTEXITCODE -ne 0) { throw "Installer exited $LASTEXITCODE" }
           Pop-Location
           $installed = codex.exe plugin list --marketplace product-image-preview --json | ConvertFrom-Json
           $plugin = $installed.installed | Where-Object { $_.name -eq 'product-image-annotation' }
-          if ($plugin.version -ne '0.4.5' -or !$plugin.enabled) { throw 'v0.4.5 plugin was not installed and enabled' }
+          if ($plugin.version -ne '0.4.6' -or !$plugin.enabled) { throw 'v0.4.6 plugin was not installed and enabled' }
           $catalogs = codex.exe plugin marketplace list --json | ConvertFrom-Json
           $catalog = $catalogs.marketplaces | Where-Object { $_.name -eq 'product-image-preview' }
           if ($catalog.marketplaceSource.sourceType -ne 'git' -or $catalog.marketplaceSource.source -ne 'https://github.com/qshanx/product-image-annotation-windows.git') { throw 'Public Git source is not installed' }
-          Write-Output "Clean Windows x64 install passed: public ZIP, enabled v0.4.5, Git update source configured."
+          Write-Output "Clean Windows x64 install passed: public ZIP, enabled v0.4.6, Git update source configured."
