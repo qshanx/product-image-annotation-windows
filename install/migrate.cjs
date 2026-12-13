@@ -1,6 +1,6 @@
 'use strict';
 
-const { existsSync, readFileSync, readdirSync } = require('node:fs');
+const { cpSync, mkdtempSync, existsSync, readFileSync, readdirSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const { basename, join } = require('node:path');
 
@@ -62,7 +62,16 @@ function verifyOldSource(oldRoot) {
   throw new Error('Cannot verify the existing local marketplace. Keep or restore the old extracted folder, then retry.');
 }
 
-function migrate(codex, source = publishedSource) {
+function verifyInstall(codex, type) {
+  const { installed } = JSON.parse(run(codex, ['plugin', 'list', '--marketplace', marketplace, '--json'], { capture: true }));
+  const plugin = installed.find(item => item.name === pluginName);
+  if (!plugin?.enabled || !plugin.version || plugin.marketplaceSource?.sourceType !== type) {
+    throw new Error('Plugin is missing, disabled or registered to an unexpected source. Check Codex Plugins.');
+  }
+  console.log('Installed product-image-annotation v' + plugin.version + ' (' + type + '), enabled.');
+}
+
+function migrate(codex, source = publishedSource, localOnly = false) {
   const { marketplaces } = JSON.parse(run(codex, ['plugin', 'marketplace', 'list', '--json'], { capture: true }));
   const old = marketplaces.find(entry => entry.name === marketplace)?.marketplaceSource;
   if (old?.sourceType === 'git' && !sameGitSource(old.source, source)) {
@@ -72,18 +81,32 @@ function migrate(codex, source = publishedSource) {
     throw new Error('An unsupported marketplace already uses this name.');
   }
   if (old?.sourceType === 'local') verifyOldSource(old.source);
-  run('git', ['ls-remote', '--exit-code', source, 'refs/heads/' + branch], { capture: true });
+  if (localOnly && old?.sourceType === 'git') {
+    throw new Error('Git updates are already configured. Install Git for Windows and retry. Your existing plugin was kept.');
+  }
+  if (localOnly) {
+    const root = join(__dirname, '..');
+    verifyOldSource(root);
+    source = mkdtempSync(join(process.env.LOCALAPPDATA, 'ProductImageAnnotation-'));
+    for (const name of ['.agents', 'plugins']) cpSync(join(root, name), join(source, name), { recursive: true });
+    const node = join(source, 'plugins', pluginName, 'bin', 'node.exe');
+    if (!existsSync(node)) cpSync(join(root, 'bin', 'node.exe'), node);
+  } else {
+    run('git', ['ls-remote', '--exit-code', source, 'refs/heads/' + branch], { capture: true });
+  }
   if (old?.sourceType === 'git') {
     run(codex, ['plugin', 'marketplace', 'upgrade', marketplace]);
     run(codex, ['plugin', 'add', pluginId]);
+    verifyInstall(codex, 'git');
     return;
   }
   if (old) run(codex, ['plugin', 'marketplace', 'remove', marketplace]);
   let added = false;
   try {
-    run(codex, ['plugin', 'marketplace', 'add', source, '--ref', branch]);
+    run(codex, ['plugin', 'marketplace', 'add', source, ...(localOnly ? [] : ['--ref', branch])]);
     added = true;
     run(codex, ['plugin', 'add', pluginId]);
+    verifyInstall(codex, localOnly ? 'local' : 'git');
   } catch (error) {
     if (old) {
       try {
@@ -104,8 +127,12 @@ if (require.main === module) {
     if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Windows x64 is required.');
     const codex = findCodex();
     if (!codex) throw new Error('Codex CLI was not found. Open the Windows Codex app once, then retry.');
-    migrate(codex);
-    console.log('GitHub update source connected. Exit and reopen Codex. Existing edits use the same plugin ID.');
+    const localOnly = process.argv.includes('--local') ||
+      spawnSync('git', ['--version'], { windowsHide: true, timeout: 6000 }).status !== 0;
+    migrate(codex, publishedSource, localOnly);
+    console.log(localOnly
+      ? 'Local install complete. Exit and reopen Codex. Install Git for Windows and rerun setup for automatic updates.'
+      : 'GitHub update source connected. Exit and reopen Codex. Existing edits use the same plugin ID.');
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

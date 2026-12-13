@@ -78,9 +78,13 @@ body[data-drag] :is(.empty,.viewport){outline:2px solid var(--ring);outline-offs
 .inspector{min-width:0;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--shelf)}
 .inspector .section-head{display:flex;justify-content:space-between;gap:6px;align-items:center}
 .inspector .section-head output{font-size:12px;color:var(--muted)}
-#notes{display:grid;gap:4px;max-height:172px;overflow:auto;margin:8px 0 0;padding:0;list-style:none}
-#notes button{min-height:35px;display:flex;align-items:center;gap:6px;text-align:left;width:100%;white-space:normal;padding:5px 7px}
-#notes button span+span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sharedSummary,#runInstruction{margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
+#sharedSummary{display:block;width:100%;text-align:left;background:var(--active);padding:7px 9px;font-size:12px;color:var(--accent);max-height:88px;overflow:auto}
+#runInstruction{margin-bottom:10px}
+#taskPanel{margin-top:10px}
+#notes{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;max-height:172px;overflow:auto;margin:8px 0 0;padding:0;list-style:none}
+#notes button{min-width:0;min-height:35px;display:flex;align-items:center;gap:6px;text-align:left;width:100%;white-space:normal;padding:5px 7px}
+#notes button span+span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .num{display:grid;place-items:center;flex:none;width:19px;height:19px;border-radius:50%;background:var(--active);color:var(--accent);font-size:11px;font-weight:700}
 #noNotes{margin-top:7px}
 #notePanel{border-top:1px solid var(--line);padding-top:9px;margin-top:8px}
@@ -96,6 +100,7 @@ textarea{resize:vertical;min-height:64px;max-height:180px;margin-top:4px}
 #referenceName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .notice{padding:9px 0 0;overflow-wrap:anywhere;color:var(--muted);font-size:13px}
 .notice[data-error]{color:var(--error)}
+#notice{padding:8px 10px;margin-bottom:8px;background:var(--shelf);border-radius:8px}
 .run-head{display:flex;align-items:start;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .status-pill{display:inline-flex;align-items:center;border-radius:100px;background:var(--active);color:var(--accent);font-size:12px;font-weight:650;padding:4px 9px}
 .status-pill[data-state=failed]{color:var(--error);background:var(--shelf)}
@@ -122,6 +127,7 @@ dialog::backdrop{background:#10251e72}
 .dialog-head{margin-bottom:10px}
 #historyList{display:grid;gap:6px;margin-bottom:14px}
 #historyList button{display:flex;align-items:center;gap:6px;justify-content:space-between;width:100%;border:1px solid var(--line);text-align:left}
+#historyList button small{display:block;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis}
 #historyList button span:first-child{overflow:hidden;text-overflow:ellipsis;min-width:0}
 #findForm{display:flex;gap:6px}
 @media(prefers-color-scheme:dark){
@@ -142,6 +148,15 @@ dialog::backdrop{background:#10251e72}
   #notePanel textarea{min-height:52px;max-height:116px}
   #fileName{max-width:36vw}
 }
+@media(max-width:420px){
+  h1{font-size:14px;white-space:nowrap}
+  header.top{gap:4px}
+  header.top button{font-size:13px;padding-inline:8px}
+  .toolbar .draw-tools button{padding-inline:6px}
+  .toolbar .edit-actions button{padding-inline:5px;min-width:32px}
+  #fileName{max-width:29vw}
+  .board-controls .hint{flex-basis:100%}
+}
 @media(pointer:coarse){
   button,.toolbar button{min-height:44px;min-width:44px}
   .marker,.handle{min-width:0;min-height:0}
@@ -155,16 +170,18 @@ dialog::backdrop{background:#10251e72}
 <header class="top">
   <div class="identity"><h1>商品图标注</h1><span id="fileName" class="small" hidden></span></div>
   <div class="actions">
+    <button type="button" class="outline" id="reconnect" hidden>重新连接</button>
     <button type="button" id="historyButton" class="outline" hidden>修图记录</button>
     <button type="button" id="primary" class="primary" hidden></button>
   </div>
 </header>
 <main>
+  <p id="notice" class="notice" role="status" hidden></p>
   <p id="previewOnly" class="notice" hidden>本地预览。要发送修改，请在 Codex 对话用「商品图标注」插件打开正式画布。</p>
   <input type="file" id="upload" accept="image/png,image/jpeg,image/webp" hidden>
   <input type="file" id="referenceUpload" accept="image/png,image/jpeg,image/webp" hidden>
   <section id="empty" aria-label="打开商品图">
-    <button type="button" id="drop" class="empty"><strong>拖入商品图</strong><span>点击选择，或粘贴图片</span><small class="small">PNG、JPG、WebP · 8 MB 以内</small></button>
+    <button type="button" id="drop" class="empty"><svg aria-hidden="true" width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="30" height="27" rx="6"/><circle cx="13" cy="16" r="2.5"/><path d="M5 29l8-7 5 4 9-10 7 7"/><circle cx="32" cy="30" r="8" fill="var(--accent)" stroke="var(--shelf)"/><path d="M28.5 30h7M32 26.5v7" stroke="var(--on-accent)"/></svg><strong>拖入商品图</strong><span>也可以点击选图，或直接粘贴</span><small class="small">PNG、JPG、WebP · 8 MB 以内</small></button>
   </section>
   <section id="editor" aria-label="标注商品图" hidden>
     <div class="toolbar" aria-label="画布工具">
@@ -208,7 +225,8 @@ dialog::backdrop{background:#10251e72}
       </div>
       <aside class="inspector" aria-label="图片批注">
         <div class="section-head"><h2>修改范围</h2><output id="noteCount" aria-label="修改范围"></output></div>
-        <p id="noNotes" class="small">写一句就能改整图。局部修改可先圈位置。</p>
+        <p id="noNotes" class="small">只改一处？在图上拖个框。</p>
+        <button type="button" id="sharedSummary" hidden></button>
         <div id="taskPanel">
           <label id="taskLabel" for="taskText" class="small">修改要求</label>
           <textarea id="taskText" rows="2" maxlength="500" placeholder="说说你想怎么改"></textarea>
@@ -216,15 +234,15 @@ dialog::backdrop{background:#10251e72}
         <ol id="notes"></ol>
         <div id="notePanel" role="region" aria-labelledby="noteLabel" hidden>
           <label id="noteLabel" for="noteText" class="small">修改说明</label>
-          <textarea id="noteText" rows="2" maxlength="500" placeholder="这里要怎么改？"></textarea>
+          <textarea id="noteText" rows="2" maxlength="500" placeholder="写下这里要怎么改，写好直接点右上角发送"></textarea>
           <div id="noteSize" class="size-slot"></div>
           <div class="note-actions">
             <div><button type="button" id="removeNote" class="quiet">删除</button><button type="button" id="reverse" hidden>反转箭头</button></div>
-            <button type="button" id="doneNote" class="done">完成</button>
+            <button type="button" id="doneNote" class="done">收起批注</button>
           </div>
         </div>
         <div class="reference">
-          <button id="addReference" type="button" title="可附 LOGO 原稿、色样或效果参考">＋ 参考图</button>
+          <button id="addReference" type="button" title="可附 LOGO 原稿、色样或效果参考">＋ 添加参考图</button>
           <div id="referenceCard" hidden><img id="referenceThumb" alt=""><span id="referenceName" class="small"></span><button id="removeReference" type="button" aria-label="移除参考图" class="quiet">移除</button></div>
         </div>
       </aside>
@@ -262,13 +280,13 @@ dialog::backdrop{background:#10251e72}
       </div>
       <aside class="inspector">
         <h2>本单批注</h2>
+        <p id="runInstruction" hidden></p>
         <ol id="runNotes"></ol>
         <div id="runRef" class="reference" hidden><p class="small">参考图</p><img id="runRefImage" alt="本单参考图"></div>
         <p id="runId"></p>
       </aside>
     </div>
   </section>
-  <p id="notice" class="notice" role="status" hidden></p>
 </main>
 <dialog id="history" aria-labelledby="historyTitle">
   <div class="dialog-head"><h2 id="historyTitle">修图记录</h2><form method="dialog"><button type="submit">关闭</button></form></div>

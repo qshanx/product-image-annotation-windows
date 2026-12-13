@@ -185,8 +185,13 @@ async function prepare({ id = randomUUID(), source, mask, annotations, name, ref
   const dir = directory(id);
   if (typeof instruction !== 'string' || instruction.length > 500) throw new Error('修改要求限 500 字。');
   instruction = instruction.trim();
+  const points = readAnnotations(annotations, instruction);
   const parts = [source, mask, annotations, name, reference, referenceName, from, referenceFrom];
-  if (instruction) parts.push(instruction);
+  if (instruction) {
+    // Older mixed requests could be completed without the shared instruction.
+    parts.push(instruction);
+    if (points.some(item => item.text.trim())) parts.push('combined-instructions-v2');
+  }
   const fingerprint = createHash('sha256').update(JSON.stringify(parts)).digest('hex');
   const repeat = async () => {
     if (!await optional(stat(dir))) return undefined;
@@ -199,7 +204,6 @@ async function prepare({ id = randomUUID(), source, mask, annotations, name, ref
   if (existing) return existing;
   if (Boolean(from) === Boolean(source)) throw new Error('请选择一张原图。');
 
-  const points = readAnnotations(annotations, instruction);
   if (points.length > 1 && points.some(isWholeImage)) throw new Error('整图和局部选区请分开提交。');
   const whole = mask === undefined && points.length === 1 && isWholeImage(points[0]);
   const selection = whole ? undefined : decode(mask);
@@ -314,7 +318,11 @@ async function describe(id, thread) {
   if (whole) files['crop.png'] = files['source.png'];
   if (job.referenceName) files['reference.png'] = path.join(job.dir, assets.reference);
   if (job.result) files[outputName] = path.join(job.dir, outputName);
-  const notes = job.annotations.map(({ text }, index) => (index + 1) + '. ' + (text.trim() || job.saved?.instruction || '')).join('\n');
+  const instruction = job.saved?.instruction;
+  const notes = [
+    ...(instruction ? [(whole ? '整图要求：' : '共用要求：') + instruction] : []),
+    ...job.annotations.map(({ text }, index) => (index + 1) + '. ' + (text.trim() || '按共用要求修改')),
+  ].join('\n');
   const crop = job.saved?.crop;
   await writeStatus(job, 'processing');
   return success([
@@ -324,6 +332,7 @@ async function describe(id, thread) {
       : whole ? '整图任务。直接使用原图，保持原画幅及商品身份。'
         : '局部任务。先看编号指引，生成以无标记裁片为原图。仅在需要了解构图或材质时查看全图。绿色区域是回贴范围。',
     !job.result && crop && '候选图保持裁片构图与比例 ' + crop.width + ' × ' + crop.height + '。锁定未要求修改的商品轮廓、色号、字形、材质、光线和遮挡关系。',
+    !job.result && !whole && '将选区内外相接的边缘逐条对齐，延续原来的宽度、纹理、高光和阴影。编号、箭头与绿色仅用于定位，不得出现在候选图。共用要求适用于所有选区，逐处核对后再交付。',
     job.referenceName && '参考图用于对照说明中的颜色、样式或原商标。换标时按 product-logo-replace Skill 核对原稿字形、透视、材质和遮挡。',
     !job.result && '将本单要求合并成一次内置 ImageGen 请求，目标为一张候选图。核对指定修改与保留项后调用 finish_product_image_edit。只有定位到具体缺陷时才定向重试；无法完成时调用 set_product_image_edit_status 标记 failed 并注明原因。',
   ].filter(Boolean).join('\n'), { id, notes, files });
@@ -346,6 +355,9 @@ async function finish({ id, candidatePath }, thread) {
   const [source, mask, edited] = await Promise.all([
     readFile(path.join(job.dir, assets.source)), job.saved?.whole ? undefined : readFile(path.join(job.dir, 'mask.png')), readFile(candidate),
   ]);
+  if (mask && edited.equals((await optional(readFile(path.join(job.dir, 'selection-guide.png')))) ?? Buffer.alloc(0))) {
+    throw new Error('选区指引不能作为终稿，请使用无标记的改图结果。');
+  }
   const image = await applyLocalEdit(edited, await prepareLocalEdit(source, mask));
   const temporary = path.join(job.dir, randomUUID() + '.png');
   try {

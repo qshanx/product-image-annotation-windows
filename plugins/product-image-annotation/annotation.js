@@ -68,16 +68,23 @@
   function controls() {
     const start = $('primary');
     const instruction = $('taskText').value.trim();
-    const incomplete = !instruction && (!annotations.length || annotations.some(item => !item.text.trim()));
+    const missing = instruction ? -1 : annotations.findIndex(item => !item.text.trim());
+    const needsText = !instruction && !annotations.length;
     const whole = !annotations.length || annotations.some(wholeImage);
-    start.hidden = !embedded || view === 'empty' || (view === 'run' && record?.status !== 'complete');
+    start.hidden = !embedded || !$('reconnect').hidden || view === 'empty' || (view === 'run' && record?.status !== 'complete');
     start.textContent = view === 'run' ? '下载终稿' : busy ? '正在发送…' : whole ? '整图发送' : '发送给 Codex';
-    start.disabled = busy || (view === 'editor' && (!connected || incomplete || Boolean(gesture || adjustment || touchTransform)));
-    start.title = view === 'editor' && incomplete ? '写一句共用要求，或给每个选区写说明' : '';
+    if (view === 'editor' && !busy) {
+      if (!connected) start.textContent = '连接中…';
+      else if (missing !== -1) start.textContent = '填写第 ' + (missing + 1) + ' 处';
+      else if (needsText) start.textContent = '写修改要求';
+    }
+    start.disabled = busy || (view === 'editor' && (!connected || Boolean(gesture || adjustment || touchTransform)));
+    start.title = view === 'editor' && missing !== -1 ? '跳到尚未填写的批注' : '';
     $('undo').disabled = busy || !undoStack.length;
     $('redo').disabled = busy || !redoStack.length;
     $('whole').disabled = busy || !!annotations.length;
-    $('historyButton').disabled = busy || !connected;
+    $('historyButton').disabled = busy || transmitting || !connected;
+    for (const name of ['newImage', 'editAgain', 'editResult']) $(name).disabled = busy || transmitting;
     $('showResult').disabled = $('showComparison').disabled = !recordImages.result;
     for (const name of ['moreButton', 'replace', 'taskText', 'noteText', 'addReference', 'removeReference', 'removeNote', 'reverse', 'size']) $(name).disabled = busy;
     for (const button of tools) button.disabled = busy;
@@ -123,7 +130,7 @@
   }
 
   function allowReplace() {
-    if (view !== 'editor' || (!annotations.length && !$('taskText').value.trim())) return Promise.resolve(true);
+    if (view !== 'editor' || (!reference && !annotations.length && !$('taskText').value.trim())) return Promise.resolve(true);
     const dialog = $('replaceDialog');
     if (dialog.open) return Promise.resolve(false);
     dialog.returnValue = 'cancel';
@@ -132,7 +139,7 @@
   }
 
   async function choose(files) {
-    if (busy || !files.length) return;
+    if (busy || transmitting || !files.length) return;
     if (files.length !== 1) return notice('请一次拖入一张商品图。', true);
     const generation = ++change;
     try {
@@ -654,8 +661,12 @@
     const item = annotations[selected];
     $('noteCount').value = !annotations.length || annotations.some(wholeImage) ? '整图' : String(annotations.length) + ' 处';
     $('noNotes').hidden = Boolean(annotations.length);
+    notes.hidden = Boolean(item && annotations.length === 1);
+    $('sharedSummary').hidden = !item || !$('taskText').value.trim();
+    $('sharedSummary').textContent = '共用要求 · ' + $('taskText').value.trim();
     $('taskPanel').hidden = Boolean(item);
-    $('taskLabel').textContent = annotations.length ? '共用要求' : '修改要求';
+    $('taskLabel').textContent = annotations.length ? '共用要求（选填）' : '整图要求';
+    $('taskText').placeholder = annotations.length ? '例如，保持原来的颜色和材质' : '例如，换成白底，保留自然阴影';
     $('notePanel').hidden = !item;
     $('reverse').hidden = item?.tool !== 'arrow';
     if (item) {
@@ -712,6 +723,7 @@
     });
     controls();
   };
+  $('sharedSummary').onclick = () => { openNote(null); $('taskText').focus(); };
   $('doneNote').onclick = () => { openNote(null); viewport.focus({ preventScroll: true }); };
   $('removeNote').onclick = () => {
     remember();
@@ -951,6 +963,11 @@
   async function sendDraft() {
     if (!connected || $('primary').disabled) return;
     const instruction = $('taskText').value.trim();
+    if (!instruction) {
+      if (!annotations.length) return $('taskText').focus();
+      const missing = annotations.findIndex(item => !item.text.trim());
+      if (missing !== -1) return openNote(missing, true);
+    }
     const items = annotations.length ? annotations : [{ tool: 'rectangle', points: [[0, 0], [1, 1]], text: '' }];
     const whole = items.length === 1 && wholeImage(items[0]);
     busy = true;
@@ -984,7 +1001,7 @@
     } finally {
       busy = false;
       controls();
-      if (view === 'run') schedulePoll();
+      if (view === 'run') { renderRecord(); schedulePoll(); }
     }
   }
 
@@ -995,11 +1012,16 @@
     renderRecord();
     notice('正在发送到当前对话…');
     try {
-      if (reopenedRun) {
+      // Recheck before a manual retry in case delivery succeeded after timeout.
+      if (reopenedRun || !busy) {
         const latest = await getJob(id);
         if (record?.id !== id || view !== 'run') return;
         if (!latest?.id) throw new Error('暂时无法核对这单的状态。');
         record = latest;
+        if (!reopenedRun && latest.status !== 'prepared') {
+          notice('这单已有处理记录，无需重发。');
+          return;
+        }
         if (['complete', 'failed'].includes(latest.status)) {
           notice();
           return;
@@ -1011,7 +1033,8 @@
         '调用 read_product_image_edit 读取本单要求和裁片。已有终稿就直接展示，否则用当前对话的内置 ImageGen 生成一张候选图。',
         '核对修改和保留项，调用 finish_product_image_edit，回写同一单并在当前聊天附上下载链接。',
         '确认无法完成时，调用 set_product_image_edit_status 标记 failed 并给出具体原因。',
-        ...current.annotations.map(({ text }, i) => (i + 1) + '. ' + (text.trim() || current.instruction)),
+        ...(current.instruction ? ['共用要求：' + current.instruction] : []),
+        ...current.annotations.map(({ text }, i) => (i + 1) + '. ' + (text.trim() || '按共用要求修改')),
       ].join('\n');
       const response = await request('ui/message', {
         role: 'user', content: [{ type: 'text', text }],
@@ -1056,7 +1079,7 @@
     $('runDetail').textContent = canResume ? '原图和批注已找回。如果原对话已停止运行，可继续这一单。'
       : record.status === 'failed' && record.reason ? record.reason : details;
     $('retrySend').hidden = record.status !== 'prepared' && !canResume;
-    $('retrySend').disabled = transmitting;
+    $('retrySend').disabled = transmitting || busy;
     $('retrySend').textContent = canResume ? '继续这单' : '重新发送';
     $('retrySend').classList.toggle('primary', canResume);
     $('compare').hidden = record.status !== 'complete';
@@ -1128,9 +1151,12 @@
     recordImages = images;
     reopenedRun = reopened;
     $('runId').textContent = next.id;
+    $('runInstruction').hidden = !next.instruction;
+    $('runInstruction').textContent = (next.annotations.some(wholeImage) ? '整图要求：' : '共用要求：') + (next.instruction || '');
+    $('runNotes').hidden = !next.annotations.some(item => item.text.trim());
     $('runNotes').replaceChildren(...next.annotations.map(({ text }) => {
       const item = document.createElement('li');
-      item.textContent = text.trim() || next.instruction || '';
+      item.textContent = text.trim() || '按共用要求修改';
       return item;
     }));
     show('run');
@@ -1242,17 +1268,24 @@
         const status = document.createElement('span');
         button.type = 'button';
         label.textContent = job.name;
+        const summary = document.createElement('small');
+        summary.textContent = new Date(job.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' · ' +
+          (job.annotations.find(item => item.text.trim())?.text || job.instruction || '');
+        label.append(summary);
         status.textContent = (statuses[job.status] ?? statuses.submitted)[0];
         status.className = 'small';
         button.append(label, status);
-        button.onclick = () => { dialog.close(); void showRecord(job.id); };
+        button.onclick = async () => {
+          dialog.close();
+          if (await allowReplace()) void showRecord(job.id);
+        };
         $('historyList').append(button);
       }
     } catch (error) {
       $('historyList').textContent = error.message;
     }
   };
-  $('findForm').onsubmit = event => {
+  $('findForm').onsubmit = async event => {
     event.preventDefault();
     const id = $('jobLookup').value.trim();
     if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id)) {
@@ -1260,14 +1293,14 @@
       return;
     }
     $('history').close();
-    void showRecord(id);
+    if (await allowReplace()) void showRecord(id);
   };
 
   async function connect() {
     try {
       const host = await request('ui/initialize', {
         protocolVersion: '2026-01-26',
-        appInfo: { name: 'product-image-annotation', version: '0.4.4' },
+        appInfo: { name: 'product-image-annotation', version: '0.4.5' },
         appCapabilities: {},
       });
       window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*');
@@ -1282,10 +1315,21 @@
         if (!change && view === 'empty' && jobs[0]) await showRecord(jobs[0].id);
       }
     } catch (error) {
-      if (!connected) notice(error.message + ' 可关闭画布后重新打开。', true);
+      if (!connected) {
+        notice('暂时连不上 Codex。批注还在，点击右上角重新连接。', true);
+        $('reconnect').hidden = false;
+        $('primary').hidden = true;
+        $('historyButton').hidden = true;
+      } else notice('暂时无法读取记录，请点「修图记录」重试。', true);
     }
   }
 
+  $('reconnect').onclick = async () => {
+    $('reconnect').hidden = true;
+    $('historyButton').hidden = false;
+    notice();
+    await connect();
+  };
   $('historyButton').hidden = !embedded;
   $('previewOnly').hidden = embedded;
   controls();
