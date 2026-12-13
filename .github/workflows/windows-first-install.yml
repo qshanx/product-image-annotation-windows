@@ -1,0 +1,51 @@
+name: Windows first install without Git
+on:
+  push:
+    branches: [codex/windows-046-first-install]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install verified Codex test executable
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'codex-plugin-verification'
+          New-Item -ItemType Directory -Path $path | Out-Null
+          $exe = Join-Path $path 'codex.exe'
+          Invoke-WebRequest 'https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-x86_64-pc-windows-msvc.exe' -OutFile $exe
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne '69d0b85808aac67e80670ac1ef90f608957f8fb0460ecbb3c88c16d100c39403') {
+            throw 'Codex SHA256 mismatch'
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $path
+
+      - name: Start with no Git and install the local baseline with a saved job
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: '0.4.6'
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          $env:Path = "$env:RUNNER_TEMP\codex-plugin-verification;$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          if (Get-Command git.exe -ErrorAction SilentlyContinue) { throw "Git is already on the test PATH" }
+          $old = [Environment]::GetEnvironmentVariable('Path','User')
+          & .\plugins\product-image-annotation\bin\node.exe .\test\windows-upgrade.cjs prepare
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $new = [Environment]::GetEnvironmentVariable('Path','User')
+          if (!$new.StartsWith([string]$old) -or $new -notmatch 'ProductImageAnnotation') { throw 'Missing user Git entry or previous user PATH was changed' }
+          $env:Path += ";$new"
+          git --version
+          if ((Get-Command git.exe).Source -notlike '*ProductImageAnnotation*') { throw 'Expected MinGit' }
+      - name: Restart Codex with persisted Git and verify automatic update and old image
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: '0.4.6'
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          $user = [Environment]::GetEnvironmentVariable('Path','User')
+          $env:Path = "$env:RUNNER_TEMP\codex-plugin-verification;$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;$user"
+          if ((Get-Command git.exe).Source -notlike '*ProductImageAnnotation*') { throw 'Expected persisted MinGit' }
+          & .\plugins\product-image-annotation\bin\node.exe .\test\windows-upgrade.cjs verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

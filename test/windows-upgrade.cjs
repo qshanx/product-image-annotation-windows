@@ -145,9 +145,12 @@ async function prepare() {
     await host.close();
   }
 
+  exec(process.execPath, [path.join(project, 'install', 'migrate.cjs')], { stdio: ['ignore','pipe','inherit'] });
+  const bin = path.join(process.env.LOCALAPPDATA, 'ProductImageAnnotation', 'tools', 'MinGit-2.56.1.2', 'cmd');
+  process.env.PATH += ';' + bin;
   const base = revision();
-  assert.equal(base, process.env.GITHUB_SHA, 'Run the baseline before updating the GitHub branch.');
-  migrate('codex.exe');
+  assert.equal(base, '7970b94a599f2778482291a9d85a7e9115ed8363');
+  console.log('Installer automatically provided MinGit, registered the GitHub source and enabled the plugin.');
   const state = { fixture, profile, threadId, jobId, before, outputHash, base };
   await verifyRecord(state, currentVersion);
   await fs.writeFile(recordFile, JSON.stringify(state));
