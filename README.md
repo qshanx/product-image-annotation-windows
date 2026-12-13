@@ -1,41 +1,38 @@
 # 商品图标注 · Windows x64
 
-在 Codex 对话里标注商品图，提交局部修图或整图修改，查看并下载同一单的成图。
+在 Codex 里拖入商品图、圈出要改的位置，发送批注后在同一单查看并下载终稿。
+
+## 首次安装或从旧版迁移
+
+1. 请先打开并登录 Windows 版 Codex。下载 [Windows x64 安装包](https://github.com/qshanx/product-image-annotation-windows/releases/latest/download/Product-Image-Annotation-Windows-x64.zip)，完整解压。旧版用户先保留原来的目录和对话。
+2. 双击 `Connect-Codex-GitHub-Updates.cmd`。安装器会复用可用的 Git。没有 Git 时会下载并校验官方精简版 MinGit，放在当前用户的 LocalAppData 中，把它的 cmd 目录追加到该用户的 Path。无需单独安装 Git 或登录 GitHub。
+3. 看到 **GitHub update source connected** 后，完全退出再打开 Codex。在本机对话里选 `@商品图标注`，发送「打开画布」。以前的修图记录可在原对话找回。
+
+已接入此 GitHub 更新源且 Git 工作正常的用户无需重装。启动时 Codex 会在后台检查本仓库 main 分支，下载更新需要网络和时间。已打开的旧画布可关闭再打开。离线时不能获取新版本。
+
+如果安装时网络中断，请检查能否访问 GitHub 及其下载服务，恢复后再运行同一安装器。只有出现连接成功提示才说明已接入自动更新。若之前仅看到 Local install complete，请用这次发布的新安装器迁移一次。
 
 ## 交给 Codex 安装
 
-在 Windows 的 Codex 桌面端打开一个**本机**对话，把下面这段发给它：
+在 Windows 电脑上打开 Codex 本机对话，把下面的话发给它。
 
-> 请读取 https://github.com/qshanx/product-image-annotation-windows 的 README，在这台 Windows 电脑上按「交给 Codex 安装」实际安装「商品图标注」。如果已经装过旧版，请迁移到 GitHub 更新源并保留已有修图记录。完成后告诉我安装结果和怎样打开正式画布。
+> 请按 https://github.com/qshanx/product-image-annotation-windows 的 README 为我安装或迁移「商品图标注」并接入自动更新。允许安装器在缺少 Git 时为当前用户配置官方 MinGit。保留已有修图记录，核实更新源和启用状态。
 
 ### Windows Codex 执行步骤
 
-1. 确认当前执行环境是原生 Windows x64 PowerShell，并运行 `git --version`。首次安装没有 Git 时，安装器会自动使用包内插件。需要自动更新时安装 Git for Windows 后重新运行。 [Git for Windows](https://git-scm.com/install/windows)
-2. 从本仓库的最新发布下载 `Product-Image-Annotation-Windows-x64.zip` 到临时目录。用 `Get-FileHash -Algorithm SHA256` 和 GitHub 发布资产的 `digest` 核对，再用 `Expand-Archive` 完整解压。 [最新发布](https://github.com/qshanx/product-image-annotation-windows/releases/latest) · [发布元数据](https://api.github.com/repos/qshanx/product-image-annotation-windows/releases/latest)
-3. 在解压后含有 `Connect-Codex-GitHub-Updates.cmd` 的目录里，运行以下命令。安装脚本会定位现有 Codex，按需接入本仓库的更新源，并保留旧修图记录。运行期间保留旧解压目录。
+1. 在 Windows x64 本机 PowerShell 中，从[最新发布](https://github.com/qshanx/product-image-annotation-windows/releases/latest)下载 `Product-Image-Annotation-Windows-x64.zip` 到临时目录，用 `Get-FileHash -Algorithm SHA256` 和 [GitHub 发布资产 digest](https://api.github.com/repos/qshanx/product-image-annotation-windows/releases/latest) 核对，再用 `Expand-Archive` 完整解压。
+2. 在含有 `Connect-Codex-GitHub-Updates.cmd` 的目录里运行以下命令。保留旧解压目录直到迁移成功。
 
    ```powershell
    & .\bin\node.exe .\install\migrate.cjs
    ```
 
-4. 检查退出码为 0，且出现版本和 enabled。看到 `Local install complete` 表示本地安装，看到 `GitHub update source connected` 表示已接入更新。报告安装结果并请用户退出重开 Codex，让当前安装用的对话正常结束。重开后选 `@商品图标注` 并发送「打开画布」。导图后看到「发送给 Codex」或「整图发送」，即可开始修图；遇到异常时记录具体报错。
-
-## 下载与安装
-
-适用于 Intel 或 AMD 的 64 位 Windows。打开并登录 Windows 版 Codex。首次安装无需 Git，自动更新需要 Git for Windows。下载安装包和接收插件更新无需登录 GitHub。 [Git for Windows](https://git-scm.com/install/windows)
-
-1. 关闭 Codex。旧版用户保留原安装包解压目录和原 Codex 对话。
-2. 下载 `Product-Image-Annotation-Windows-x64.zip`，完整解压，双击 `Connect-Codex-GitHub-Updates.cmd`。 [GitHub 最新发布页](https://github.com/qshanx/product-image-annotation-windows/releases/latest)
-3. 看到 `enabled` 和安装完成提示后重开 Codex。在对话里选 `@商品图标注`，发送「打开画布」。导图后，正式画布显示「发送给 Codex」或「整图发送」。
-
-图片和修图记录保存在本机。迁移后可在原对话打开画布，点击「修图记录」。
-
-## 后续更新
-
-已安装 Git 时，安装脚本把插件接到本仓库的 `main`。Codex 启动时会后台检查更新。需要手动检查时，运行 `codex plugin marketplace upgrade product-image-preview`。
-
-本地安装保存在当前用户的 LocalAppData 中，可以移走解压目录。已接入 Git 的电脑会保留原更新源。没有 Git 时，请装好 Git 再更新这类电脑。
+3. 检查退出码为 0，输出含版本号、`(git), enabled` 和 `GitHub update source connected`。报告结果，让用户在本次对话完成后退出并重开 Codex。失败时保留错误内容，勿把本地安装报告为已接入更新。
 
 ## 画布使用
 
-拖图后，直接写要求可改整图。局部修改可框选、涂选或用箭头指向，写好后点右上角发送。漏填时点「填写第几处」即可定位。想要所有选区都遵循同一句要求，收起批注后填「共用要求」。在原对话重新打开画布可查看修图记录。请勿直接打开本地 HTML 预览。
+拖图后，直接写要求可改整图。局部修改可框选、涂选或用箭头指向，写好后点右上角发送。漏填时可点击右上角定位。收起批注后可填写共用要求。不要直接打开本地 HTML 预览来发送。
+
+## 安装范围
+
+仅使用当前 Windows 用户权限。MinGit 来源为 [Git for Windows 官方发行版](https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2)，压缩包在解压前核对固定 SHA-256。安装目录为 `%LOCALAPPDATA%\ProductImageAnnotation\tools\MinGit-2.56.1.2`。只追加当前用户的 Path，不改系统 Path。已注册其他 Git 仓库时会保留并提示冲突。插件自动更新不包含 MinGit 本身。

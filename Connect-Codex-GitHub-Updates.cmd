@@ -7,7 +7,9 @@ if not exist "%NODE%" (
   pause
   exit /b 1
 )
+echo Setting up automatic updates. If Git is missing, MinGit will be added to your user PATH.
 "%NODE%" "%~dp0install\migrate.cjs"
 set "RESULT=%ERRORLEVEL%"
-pause
+if not "%RESULT%"=="0" pause
+if "%RESULT%"=="0" timeout /t 6 >nul
 exit /b %RESULT%

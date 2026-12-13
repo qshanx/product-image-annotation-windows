@@ -1300,7 +1300,7 @@
     try {
       const host = await request('ui/initialize', {
         protocolVersion: '2026-01-26',
-        appInfo: { name: 'product-image-annotation', version: '0.4.5' },
+        appInfo: { name: 'product-image-annotation', version: '0.4.6' },
         appCapabilities: {},
       });
       window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*');

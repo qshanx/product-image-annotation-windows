@@ -92,6 +92,8 @@ function migrate(codex, source = publishedSource, localOnly = false) {
     const node = join(source, 'plugins', pluginName, 'bin', 'node.exe');
     if (!existsSync(node)) cpSync(join(root, 'bin', 'node.exe'), node);
   } else {
+    require('./ensure-git.cjs').ensureGit();
+    process.env.GIT_TERMINAL_PROMPT = '0';
     run('git', ['ls-remote', '--exit-code', source, 'refs/heads/' + branch], { capture: true });
   }
   if (old?.sourceType === 'git') {
@@ -127,14 +129,14 @@ if (require.main === module) {
     if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Windows x64 is required.');
     const codex = findCodex();
     if (!codex) throw new Error('Codex CLI was not found. Open the Windows Codex app once, then retry.');
-    const localOnly = process.argv.includes('--local') ||
-      spawnSync('git', ['--version'], { windowsHide: true, timeout: 6000 }).status !== 0;
+    const localOnly = process.argv.includes('--local');
     migrate(codex, publishedSource, localOnly);
     console.log(localOnly
-      ? 'Local install complete. Exit and reopen Codex. Install Git for Windows and rerun setup for automatic updates.'
+      ? 'Local install complete. Exit and reopen Codex. Run setup without --local for automatic updates.'
       : 'GitHub update source connected. Exit and reopen Codex. Existing edits use the same plugin ID.');
   } catch (error) {
     console.error(error.message);
+    console.error('Automatic updates were not confirmed. Check GitHub access and run setup again.');
     process.exitCode = 1;
   }
 }
