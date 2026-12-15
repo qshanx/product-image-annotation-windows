@@ -93,8 +93,15 @@ async function verify() {
   process.env.CODEX_HOME = path.join(fixture, 'profile');
   await fs.mkdir(process.env.CODEX_HOME);
   if (process.env.RELEASE_PATH) {
-    exec(process.execPath, [path.join(process.env.RELEASE_PATH,'install','migrate.cjs')]);
-    exec(process.execPath, [path.join(process.env.RELEASE_PATH,'install','migrate.cjs')]);
+    const root=process.env.RELEASE_PATH;
+    const install=exec(process.env.ComSpec, ['/d','/c','Connect-Codex-GitHub-Updates.cmd'],{cwd:root,timeout:480000});
+    assert(install.includes('GitHub update source connected') && install.includes('v0.4.14 (git), enabled'),install);
+    assert(install.includes('MinGit ready'),install);
+    process.env.PATH += ';'+path.join(process.env.LOCALAPPDATA,'ProductImageAnnotation','tools','MinGit-2.56.1.2','cmd');
+    console.log('Public ZIP verified, .cmd installed without Git,',exec('git.exe',['--version']));
+    const again=exec(process.execPath, [path.join(root,'install','migrate.cjs')]);
+    assert(again.includes('v0.4.14 (git), enabled'),again);
+    console.log('Repeat installer passed');
   } else {
     codex('plugin','marketplace','add',project);
     codex('plugin','add',pluginId);
@@ -107,7 +114,7 @@ async function verify() {
     await tool(host,threadId,'open_product_image_annotation');
     const html = (await host.rpc('mcpServer/resource/read',{threadId,server,uri:'ui://product-image-annotation/canvas.html'})).contents[0].text;
     assert(html.includes('Ctrl + Enter') && html.includes('data-tool="protect"'));
-    console.log('MCP and Windows canvas',getSha(html));
+    assert.equal(getSha(html),'95b02e283e9494b72ea3c5614ea3ef73b4cdf3a40a512b75d787190edb3686b7');console.log('MCP and Windows canvas',getSha(html));
     browser = await chromium.launch({channel:'msedge',headless:true});
     const page=await browser.newPage({viewport:{width:390,height:780}});
     page.setDefaultTimeout(12000);
