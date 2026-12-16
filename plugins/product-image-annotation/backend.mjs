@@ -4,6 +4,8 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import sharp from 'sharp';
+import { prompts } from './prompts.mjs';
+import { exportFinal } from './export.mjs';
 import { applyLocalEdit, isWholeImage, maxEditPixels, prepareLocalEdit, readAnnotations, saveEditInputs } from './local-edit.mjs';
 
 const resourceUri = 'ui://product-image-annotation/canvas.html';
@@ -27,7 +29,22 @@ const jobInput = input({ id: string }, ['id']);
 const appOnly = { ui: { visibility: ['app'] } };
 const readOnly = { readOnlyHint: true, openWorldHint: false };
 const assets = { source: 'source.png', reference: 'reference.png', result: outputName };
+const maxReferences = 4;
+const refIndex = { type: 'integer', minimum: 0, maximum: maxReferences - 1 };
+const refFile = index => index ? 'reference-' + (index + 1) + '.png' : assets.reference;
 const tools = [
+  {
+    name: 'product_image_prompts',
+    description: '在本机管理常用要求，只保存标题和文字。',
+    inputSchema: input({action: choice('list','create','update','remove'), id:string, revision:string, name:string, text:string}, ['action']),
+    _meta: appOnly,
+  },
+  {
+    name: 'export_product_image_final',
+    description: '仅响应用户在本机画布中对当前终稿的保存、打开和定位操作。',
+    inputSchema: input({id:string, action:choice('save','saveAs','open','reveal','source')}, ['id','action']),
+    _meta: appOnly,
+  },
   {
     name: 'open_product_image_annotation',
     title,
@@ -48,6 +65,12 @@ const tools = [
     _meta: appOnly,
   },
   {
+    name: 'product_image_reference',
+    description: '分张保存或读取当前对话的参考图，避免多张原图塞入同一个请求。',
+    inputSchema: input({ action: choice('save', 'read'), image: string, token: string }, ['action']),
+    _meta: appOnly,
+  },
+  {
     name: 'prepare_product_image_edit',
     description: '保存原图、选区、批注和可选参考图。',
     inputSchema: input({
@@ -56,6 +79,9 @@ const tools = [
       reference: string, referenceName: string,
       from: input({ id: string, asset: choice('source', 'result') }, ['id', 'asset']),
       referenceFrom: string,
+      references: { type: 'array', maxItems: maxReferences, items: input({
+        name: string, purpose: string, token: string, from: string, index: refIndex,
+      }, ['name']) },
     }, ['annotations']),
     _meta: appOnly,
   },
@@ -70,7 +96,7 @@ const tools = [
     name: 'get_product_image_edit_asset',
     description: '读取标注单的预览或终稿文件。',
     inputSchema: input({
-      id: string, asset: choice('source', 'result', 'reference'), mode: choice('preview', 'download'),
+      id: string, asset: choice('source', 'result', 'reference'), mode: choice('preview', 'download'), index: refIndex,
     }, ['id', 'asset', 'mode']),
     annotations: readOnly,
     _meta: appOnly,
@@ -153,6 +179,7 @@ async function loadJob(id, thread) {
     dir, saved, result, id, annotations, width: dimensions.width, height: dimensions.height,
     name: saved?.name ?? '商品图',
     referenceName: saved?.referenceName,
+    references: saved?.references ?? (saved?.referenceName ? [{ name: saved.referenceName, purpose: '' }] : []),
     createdAt: saved?.createdAt ?? (await stat(dir)).birthtimeMs,
     status: result ? 'complete' : failure ? 'failed' : processing ? 'processing' : submitted || !saved ? 'submitted' : 'prepared',
     dispatchPending: Boolean(dispatch && !submitted && !processing && !failure && !result),
@@ -163,6 +190,7 @@ async function loadJob(id, thread) {
 function publicJob(job) {
   const { id, annotations, width, height, name, referenceName, createdAt, status, reason } = job;
   return { id, annotations, previousId: job.saved?.previousId, instruction: job.saved?.instruction, width, height, name, referenceName, createdAt,
+    ...(job.references.length && { references: job.references }),
     status, reason, dispatchPending: status === 'prepared' ? job.dispatchPending : undefined, downloadInPanel: Boolean(job.result?.size <= maxBytes) };
 }
 
@@ -218,6 +246,59 @@ async function writeStatus(job, status, reason) {
   }
 }
 
+function stagedReference(thread, token) {
+  if (!thread || typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) throw new Error('请重新添加参考图。');
+  return path.join(jobs, '.drafts', thread, token + '.ref');
+}
+
+async function referenceAsset({ action, image, token }, thread) {
+  if (!thread) throw new Error('无法确认参考图所属对话。');
+  const bytes = action === 'save' ? decode(image) : await readFile(stagedReference(thread, token));
+  const info = await sharp(bytes, { limitInputPixels: maxReferencePixels }).metadata();
+  if (!['png', 'jpeg', 'webp'].includes(info.format)) throw new Error('参考图须为 PNG、JPG 或 WebP。');
+  if (action === 'read') return { content: [{ type: 'image', mimeType: 'image/' + info.format, data: bytes.toString('base64') }] };
+  if (action !== 'save') throw new Error('参考图操作无效。');
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const file = stagedReference(thread, digest);
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = file + '.' + randomUUID();
+  try {
+    await writeFile(tmp, bytes, { flag: 'wx', mode: 0o600 });
+    await rename(tmp, file);
+  } finally {
+    await rm(tmp, { force: true }).catch(() => {});
+  }
+  return success('已保存参考图', { token: digest });
+}
+
+async function referenceFiles(list, thread) {
+  if (!Array.isArray(list) || list.length > maxReferences) throw new Error('每单最多添加 4 张参考图。');
+  const files = [];
+  for (const ref of list) {
+    if (!thread || !ref || typeof ref.name !== 'string' || (ref.purpose !== undefined &&
+        (typeof ref.purpose !== 'string' || ref.purpose.length > 120)) || Boolean(ref.from) === Boolean(ref.token)) {
+      throw new Error('参考图信息不完整，请重新添加。');
+    }
+    let file;
+    if (ref.from) {
+      const prior = await loadJob(ref.from, thread);
+      if (!Number.isInteger(ref.index) || !prior.references[ref.index]) throw new Error('原单缺少这张参考图。');
+      file = path.join(prior.dir, refFile(ref.index));
+    } else file = stagedReference(thread, ref.token);
+    if (!(await optional(stat(file)))?.isFile()) throw new Error('找不到参考图 ' + (files.length + 1) + '，请重新添加。');
+    files.push(file);
+  }
+  return files;
+}
+
+async function discardUnusedReferences(thread, old, keep = []) {
+  for (const {token} of old?.state?.references ?? []) {
+    if (token && !keep.some(ref => ref.token === token)) {
+      await rm(stagedReference(thread, token), { force: true }).catch(() => {});
+    }
+  }
+}
+
 // Keep image bytes separate. A brush movement only replaces the small state file.
 async function draft({ action, revision = '', state, source, reference, followId }, thread) {
   if (!thread) throw new Error('无法确认当前对话，草稿未保存。');
@@ -259,12 +340,17 @@ async function draft({ action, revision = '', state, source, reference, followId
   if (action === 'clear') {
     await rm(manifest, { force: true });
     for (const asset of [old?.source, old?.reference]) if (asset) await rm(file(asset), { force: true });
+    await discardUnusedReferences(thread, old);
     return success('已移除草稿', {});
   }
   if (action !== 'save' || typeof state !== 'string' || state.length > 480000) throw new Error('草稿过大，请减少笔画。');
   const next = JSON.parse(state);
   if (!next?.photo || typeof next.instruction !== 'string' || next.instruction.length > 500 ||
       !Array.isArray(next.annotations)) throw new Error('草稿内容不完整。');
+  if (next.references !== undefined) {
+    if (next.reference) throw new Error('参考图信息冲突。');
+    await referenceFiles(next.references, thread);
+  }
   if (next.annotations.length) readAnnotations(JSON.stringify(next.annotations), 'draft');
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const saved = { revision: randomUUID(), state: next };
@@ -294,16 +380,20 @@ async function draft({ action, revision = '', state, source, reference, followId
   for (const key of ['source', 'reference']) {
     if (old?.[key] && saved[key] !== old[key]) await rm(file(old[key]), { force: true }).catch(() => {});
   }
+  await discardUnusedReferences(thread, old, next.references);
   return success('草稿已保存', { revision: saved.revision });
 }
 
-async function prepare({ id = randomUUID(), source, mask, annotations, name, reference, referenceName, from, referenceFrom,
+async function prepare({ id = randomUUID(), source, mask, annotations, name, reference, referenceName, from, referenceFrom, references = [],
   instruction = '', forceNew = false, continuation = false }, thread) {
   if (typeof instruction !== 'string' || instruction.length > 500) throw new Error('修改要求限 500 字。');
   instruction = instruction.trim();
   const points = readAnnotations(annotations, instruction);
   if (points.every(item => item.role === 'protect')) throw new Error('请先框出要修改的位置。');
+  if (!Array.isArray(references) || references.length > maxReferences) throw new Error('每单最多添加 4 张参考图。');
+  if ((reference && referenceFrom) || (references.length && (reference || referenceFrom))) throw new Error('参考图来源冲突。');
   const parts = [source, mask, annotations, name, reference, referenceName, from, referenceFrom];
+  if (references.length) parts.push(references.map(ref => [ref.name, ref.purpose ?? '', ref.token, ref.from, ref.index]));
   if (instruction) {
     // Older mixed requests could be completed without the shared instruction.
     parts.push(instruction);
@@ -316,6 +406,11 @@ async function prepare({ id = randomUUID(), source, mask, annotations, name, ref
     const shape = ({text, ...region}) => JSON.stringify(region);
     const locked = items => JSON.stringify(items.filter(p => p.role === 'protect').map(shape));
     const edits = points.filter(p => p.role !== 'protect');
+    if (parent.references.length && referenceFrom !== parent.id &&
+        (references.length !== parent.references.length || references.some((ref, index) =>
+          ref.from !== parent.id || ref.index !== index || ref.purpose !== parent.references[index].purpose))) {
+      throw new Error('续修需要保留原单的所有参考图和用途。');
+    }
     if (!parent.result || locked(points) !== locked(parent.annotations) || edits.length !== 1 ||
         !parent.annotations.some(a => a.role !== 'protect' && shape(a) === shape(edits[0]))) {
       throw new Error('原修改范围或保护框发生变化，请重新打开这单。');
@@ -330,7 +425,7 @@ async function prepare({ id = randomUUID(), source, mask, annotations, name, ref
     const previous = await optional(loadJob(id, thread));
     if (!previous) return undefined;
     if (previous.saved?.fingerprint !== fingerprint) throw new Error('这条标注单已保存为另一份草稿。');
-    return success('已保存标注单', { id, status: previous.status });
+    return success('已保存标注单', { id, status: previous.status, references: previous.references });
   };
   const existing = await repeat();
   if (existing) return existing;
@@ -375,18 +470,16 @@ async function prepare({ id = randomUUID(), source, mask, annotations, name, ref
       }
     }
   }
-  let extra;
-  if (reference && referenceFrom) throw new Error('一次可附一张参考图。');
   if (referenceFrom) {
     const prior = await loadJob(referenceFrom, thread);
-    extra = await readFile(path.join(prior.dir, assets.reference));
-    referenceName = prior.referenceName;
-  } else if (reference) {
-    const image = sharp(decode(reference), { limitInputPixels: maxReferencePixels });
-    const info = await image.metadata();
-    if (!['png', 'jpeg', 'webp'].includes(info.format)) throw new Error('参考图须为 PNG、JPG 或 WebP。');
-    extra = await image.autoOrient().png().toBuffer();
+    if (!prior.references.length) throw new Error('原单缺少参考图。');
+    references = prior.references.map((ref, index) => ({ ...ref, from: prior.id, index }));
   }
+  const referencePaths = await referenceFiles(references, thread);
+  const metadata = references.map(({name, purpose}) => ({
+    name: cleanLabel(name, '参考图'), purpose: (purpose ?? '').trim(),
+  }));
+  if (reference) metadata.push({ name: cleanLabel(referenceName, '参考图'), purpose: '' });
 
   await mkdir(jobs, { recursive: true, mode: 0o700 });
   const staging = await mkdtemp(path.join(jobs, '.prepare-'));
@@ -396,13 +489,25 @@ async function prepare({ id = randomUUID(), source, mask, annotations, name, ref
       id, thread, fingerprint, width, height, name: cleanLabel(name), createdAt: Date.now(),
       instruction, whole, crop: edit.crop,
       previousId: from?.id, printBase,
-      referenceName: extra ? cleanLabel(referenceName, '参考图') : undefined,
+      referenceName: metadata[0]?.name,
+      references: metadata,
     };
     const files = { 'annotations.json': JSON.stringify(points), 'job.json': JSON.stringify(job) };
     if (!whole) files['mask.png'] = points.some(item => item.role === 'protect')
       ? await sharp({create:{width,height,channels:3,background:'#fff'}}).joinChannel(edit.alpha, {raw:{width,height,channels:1}}).png().toBuffer()
       : selection;
-    if (extra) files[assets.reference] = extra;
+    for (const [index, ref] of metadata.entries()) {
+      const output = path.join(staging, refFile(index));
+      const bytes = reference ? decode(reference) : await readFile(referencePaths[index]);
+      if (references[index]?.from) {
+        await writeFile(output, bytes, { mode: 0o600 });
+      } else {
+        const image = sharp(bytes, { limitInputPixels: maxReferencePixels });
+        const info = await image.metadata();
+        if (!['png', 'jpeg', 'webp'].includes(info.format)) throw new Error(ref.name + ' 须为 PNG、JPG 或 WebP。');
+        await writeFile(output, await image.autoOrient().png().toBuffer(), { mode: 0o600 });
+      }
+    }
     await saveEditInputs(staging, edit, points);
     // Publish the record and all of its inputs together.
     for (const [filename, contents] of Object.entries(files)) {
@@ -419,7 +524,7 @@ async function prepare({ id = randomUUID(), source, mask, annotations, name, ref
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
-  return success('已保存标注单', { id, status: 'prepared' });
+  return success('已保存标注单', { id, status: 'prepared', references: metadata });
 }
 
 async function getJob({ id }, thread) {
@@ -437,12 +542,13 @@ async function getJob({ id }, thread) {
   return success('当前对话的标注单', { jobs: records.filter(Boolean).map(publicJob) });
 }
 
-async function asset({ id, asset, mode }, thread) {
+async function asset({ id, asset, mode, index = 0 }, thread) {
   if (!Object.hasOwn(assets, asset)) throw new Error('找不到该图。');
   const job = await loadJob(id, thread);
-  const filename = path.join(job.dir, assets[asset]);
+  if (asset === 'reference' && (!Number.isInteger(index) || !job.references[index])) throw new Error('找不到这张参考图。');
+  const filename = path.join(job.dir, asset === 'reference' ? refFile(index) : assets[asset]);
   if (mode === 'preview') {
-    const cached = path.join(job.dir, 'preview-' + asset + '.webp');
+    const cached = path.join(job.dir, 'preview-' + asset + (asset === 'reference' && index ? '-' + (index + 1) : '') + '.webp');
     let preview = await optional(readFile(cached));
     if (!preview) {
       preview = await sharp(filename, { limitInputPixels: asset === 'reference' ? maxReferencePixels : maxEditPixels })
@@ -469,7 +575,17 @@ async function describe(id, thread) {
   const names = whole ? ['source.png'] : ['crop.png', 'selection-guide.png', 'source.png'];
   const files = Object.fromEntries(names.map(name => [name, path.join(job.dir, name)]));
   if (whole) files['crop.png'] = files['source.png'];
-  if (job.referenceName) files['reference.png'] = path.join(job.dir, assets.reference);
+  const references = job.references.map((ref, index) => {
+    const name = refFile(index);
+    files[name] = path.join(job.dir, name);
+    return { ...ref, path: files[name] };
+  });
+  const referenced_image_paths = [files['crop.png'], ...references.map(ref => ref.path)];
+  if (!job.result) {
+    for (const [index, ref] of references.entries()) {
+      if (!(await optional(stat(ref.path)))?.isFile()) throw new Error('参考图 ' + (index + 1) + ' 缺失，请恢复原批注重新添加。');
+    }
+  }
   if (job.result) files[outputName] = path.join(job.dir, outputName);
   const instruction = job.saved?.instruction;
   const notes = [
@@ -488,9 +604,11 @@ async function describe(id, thread) {
     job.annotations.some(item => item.role === 'protect') && '保护框优先，已从绿色范围中扣除。仅修改绿色范围，不要改动留空的保护位置。',
     !job.result && crop && '候选图保持裁片构图与比例 ' + crop.width + ' × ' + crop.height + '。锁定未要求修改的商品轮廓、色号、字形、材质、光线和遮挡关系。',
     !job.result && !whole && '将选区内外相接的边缘逐条对齐，延续原来的宽度、纹理、高光和阴影。编号、箭头与绿色仅用于定位，不得出现在候选图。共用要求适用于所有选区，逐处核对后再交付。',
-    job.referenceName && '参考图用于对照说明中的颜色、样式或原商标。换标时按 product-logo-replace Skill 核对原稿字形、透视、材质和遮挡。',
+    ...references.map((ref, index) => '参考图 ' + (index + 1) + '（生图输入第 ' + (index + 2) + ' 张）' +
+      refFile(index) + ' 用途：' + (ref.purpose || '按本单说明对照商品细节')),
+    !job.result && references.length > 0 && '先逐张查看，再将下列列表完整传入同一次 ImageGen 调用。首张为干净底图，后续按顺序为全部参考图。不能仅用文字转述、拼图、漏图或将指引图混入；若无法完整传入，明确报错并标记失败。换标时按 product-logo-replace 核对字形、透视、材质和遮挡。\nreferenced_image_paths=' + JSON.stringify(referenced_image_paths),
     !job.result && '将本单要求合并成一次内置 ImageGen 请求，目标为一张候选图。核对指定修改与保留项后调用 finish_product_image_edit。只有定位到具体缺陷时才定向重试；无法完成时调用 set_product_image_edit_status 标记 failed 并注明原因。',
-  ].filter(Boolean).join('\n'), { id, notes, files });
+  ].filter(Boolean).join('\n'), { id, notes, files, references, referenced_image_paths });
 }
 
 async function finish({ id, candidatePath }, thread) {
@@ -559,12 +677,21 @@ async function respond({ method, params = {} }) {
       const args = params.arguments ?? {};
       const thread = threadId(params._meta);
       switch (params.name) {
+        case 'product_image_prompts':
+          return success('常用提示词', await prompts(args));
+        case 'export_product_image_final': {
+          if (!thread) throw new Error('无法核实当前对话，请回到原对话保存。');
+          const job = await loadJob(args.id, thread);
+          if (!job.result) throw new Error('这单还没有终稿。');
+          return success('终稿文件', await exportFinal(job, args.action));
+        }
         case 'open_product_image_annotation': {
           if (args.id) await loadJob(args.id, thread);
           return success('已打开商品图标注。', { ...(args.id && { id: args.id }) });
         }
         case 'prepare_product_image_edit': return prepare(args, thread);
         case 'product_image_draft': return draft(args, thread);
+        case 'product_image_reference': return referenceAsset(args, thread);
         case 'get_product_image_edit': return getJob(args, thread);
         case 'get_product_image_edit_asset': return asset(args, thread);
         case 'claim_product_image_edit_send': return claimSend(args.id, thread);
