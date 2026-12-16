@@ -25,11 +25,28 @@ jobs:
             throw 'Codex SHA256 mismatch'
           }
           Add-Content -Path $env:GITHUB_PATH -Value $path
-      - name: Check Windows v0.4.16 candidate in Codex and Edge
+      - name: Check public Windows ZIP with no Git on PATH and exercise installed canvas
         shell: pwsh
         run: |
           npm install --prefix "$env:RUNNER_TEMP\browser" --ignore-scripts --no-audit --no-fund playwright-core@1.58.2
           if ($LASTEXITCODE) { exit 1 }
           $env:NODE_PATH = "$env:RUNNER_TEMP\browser\node_modules"
-          & .\plugins\product-image-annotation\bin\node.exe .\test\canvas-check.cjs
-          if ($LASTEXITCODE) { exit 1 }
+          $zip = Join-Path $env:RUNNER_TEMP 'release.zip'
+          Invoke-WebRequest 'https://github.com/qshanx/product-image-annotation-windows/releases/download/v0.4.16/Product-Image-Annotation-Windows-x64.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'e295a7e842e76e415d24eb32a80986eba250dc35394cc32067dddcfe0c44750e') { throw 'Windows ZIP digest mismatch' }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\release"
+          $env:RELEASE_PATH = "$env:RUNNER_TEMP\release\Product-Image-Annotation-Windows-x64"
+          $env:ORIGINAL_PATH = $env:Path
+          $env:CHECK_PATH = '${{ matrix.path_mode }}'
+          $env:Path = "$env:RUNNER_TEMP\codex-plugin-verification;$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          if (Get-Command git.exe -ErrorAction SilentlyContinue) { throw 'Git already present' }
+          $before = [Environment]::GetEnvironmentVariable('Path','User')
+          & "$env:RELEASE_PATH\bin\node.exe" .\test\canvas-check.cjs
+          $testResult = $LASTEXITCODE
+          $after = [Environment]::GetEnvironmentVariable('Path','User')
+          if (!$after.StartsWith([string]$before) -or $after -notmatch 'ProductImageAnnotation') {throw 'Missing MinGit or user Path changed unexpectedly'}
+          $env:Path += ";$after"
+          if ((Get-Command git.exe).Source -notlike '*ProductImageAnnotation*') {throw 'MinGit was not persisted'}
+          git --version
+          Write-Output 'PASS persisted user MinGit'
+          exit $testResult
