@@ -1,0 +1,35 @@
+name: Windows canvas check
+on:
+  push:
+    branches: [codex/windows-0416-verify]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        path_mode: [normal]
+    runs-on: windows-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install verified Codex test executable
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'codex-plugin-verification'
+          New-Item -ItemType Directory -Path $path | Out-Null
+          $exe = Join-Path $path 'codex.exe'
+          Invoke-WebRequest 'https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-x86_64-pc-windows-msvc.exe' -OutFile $exe
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne '69d0b85808aac67e80670ac1ef90f608957f8fb0460ecbb3c88c16d100c39403') {
+            throw 'Codex SHA256 mismatch'
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $path
+      - name: Check Windows v0.4.16 candidate in Codex and Edge
+        shell: pwsh
+        run: |
+          npm install --prefix "$env:RUNNER_TEMP\browser" --ignore-scripts --no-audit --no-fund playwright-core@1.58.2
+          if ($LASTEXITCODE) { exit 1 }
+          $env:NODE_PATH = "$env:RUNNER_TEMP\browser\node_modules"
+          & .\plugins\product-image-annotation\bin\node.exe .\test\canvas-check.cjs
+          if ($LASTEXITCODE) { exit 1 }
