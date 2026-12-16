@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const version = '0.4.15';
+  const version = '0.4.16';
   $('canvasVersion').textContent = '画布 v' + version;
   const embedded = window.parent !== window;
   const maxBytes = 8 * 1024 * 1024;
@@ -292,15 +292,7 @@
     controls();
     try {
       await clearDraft();
-      ++change;
-      photo = undefined;
-      references = [];
-      renderReference();
-      annotations = [];
-      selected = null;
-      $('photo').removeAttribute('src');
-      show('empty');
-      notice();
+      showEmptyCanvas();
     } catch (error) { notice(error.message, true); }
     finally { busy = false; controls(); }
   };
@@ -344,7 +336,27 @@
   }
 
   const chooseFile = fileInput('upload', choose);
-  $('drop').onclick = $('newImage').onclick = chooseFile;
+  $('drop').onclick = chooseFile;
+  $('newImage').onclick = showEmptyCanvas;
+
+  function showEmptyCanvas() {
+    ++change;
+    photo = undefined;
+    references = [];
+    annotations = [];
+    selected = null;
+    record = undefined;
+    recordImages = {};
+    followDraft = null;
+    $('taskText').value = $('noteText').value = $('followText').value = '';
+    $('photo').removeAttribute('src');
+    renderReference();
+    show('empty');
+    notice();
+    window.scrollTo(0, 0);
+    $('drop').focus({ preventScroll: true });
+  }
+
   const moreMenu = $('moreMenu');
   $('replace').onclick = () => { moreMenu.hidePopover(); chooseFile(); };
   moreMenu.addEventListener('beforetoggle', event => {
@@ -1654,7 +1666,7 @@
     if (method === 'ui/notifications/host-context-changed') setTheme(params?.theme);
     if (method === 'ui/notifications/tool-result' && params?.structuredContent?.id) {
       hostId = params.structuredContent.id;
-      if (connected && view === 'empty' && !busy) void showRecord(hostId);
+      if (connected && !change && view === 'empty' && !busy) void showRecord(hostId);
     }
     const callback = pending.get(id);
     if (!callback) return;
