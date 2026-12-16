@@ -1,0 +1,184 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { spawn, spawnSync } = require('node:child_process');
+const { createHash, randomUUID } = require('node:crypto');
+const fs = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { createInterface } = require('node:readline');
+const { setTimeout: sleep } = require('node:timers/promises');
+const { migrate } = require('../install/migrate.cjs');
+
+const catalog = 'product-image-preview';
+const plugin = 'product-image-annotation';
+const pluginId = plugin + '@' + catalog;
+const server = 'product_image_annotation';
+const remote = 'https://github.com/qshanx/product-image-annotation-windows.git';
+const project = path.resolve(__dirname, '..');
+const currentVersion = require('../plugins/product-image-annotation/plugin.json').version;
+const expected = process.env.EXPECTED_VERSION;
+const sharp = require('../plugins/product-image-annotation/node_modules/sharp');
+
+function exec(command, args, opts = {}) {
+  const result = spawnSync(command, args, { encoding: 'utf8', timeout: 120000, ...opts });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  return result.stdout.trim();
+}
+const codex = (...args) => exec('codex.exe', args);
+const revision = () => exec('git', ['ls-remote', '--exit-code', remote, 'refs/heads/main']).split(/\s/)[0];
+const getSha = bytes => createHash('sha256').update(bytes).digest('hex');
+
+async function startAppServer(cwd) {
+  const child = spawn('codex.exe', ['app-server'], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  const diagnostics = [];
+  const pending = new Map();
+  const closed = new Promise(resolve => child.once('close', resolve));
+  let id = 0;
+  child.stderr.on('data', chunk => diagnostics.push(chunk.toString()));
+  const lines = createInterface({ input: child.stdout });
+  lines.on('line', line => {
+    const event = JSON.parse(line);
+    const entry = pending.get(event.id);
+    if (!entry) return;
+    pending.delete(event.id);
+    clearTimeout(entry.timer);
+    if (event.error) entry.reject(new Error(event.error.message));
+    else entry.resolve(event.result);
+  });
+  function rpc(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const nextId = ++id;
+      const timer = setTimeout(() => {
+        pending.delete(nextId);
+        reject(new Error(method + ' timed out. ' + diagnostics.slice(-2).join('')));
+      }, 45000);
+      pending.set(nextId, { timer, resolve, reject });
+      child.stdin.write(JSON.stringify({ id: nextId, method, params }) + '\n');
+    });
+  }
+  async function close() {
+    child.stdin.end();
+    await Promise.race([closed, sleep(3500)]);
+    if (child.exitCode === null) child.kill();
+    await closed;
+    lines.close();
+  }
+  try {
+    await rpc('initialize', { clientInfo: { name: 'windows-plugin-upgrade-test', version: '1' }, capabilities: { experimentalApi: true } });
+    child.stdin.write('{"method":"initialized"}\n');
+    return { rpc, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+async function tool(host, threadId, name, args = {}) {
+  const result = await host.rpc('mcpServer/tool/call', { threadId, server, tool: name, arguments: args });
+  assert.ok(!result.isError, result.content[0]?.text);
+  return result;
+}
+
+async function checkVersion(host, threadId, version) {
+  const status = (await host.rpc('mcpServerStatus/list', { threadId, serverName: server, detail: 'toolsAndAuthOnly' })).data;
+  assert.equal(status.find(entry => entry.name === server)?.serverInfo?.version, version);
+}
+
+const { chromium } = require('playwright-core');
+async function verify() {
+  assert.equal(process.platform, 'win32');
+  const fixture = await fs.mkdtemp(path.join(tmpdir(), 'win-canvas-'));
+  process.env.CODEX_HOME = path.join(fixture, 'profile');
+  await fs.mkdir(process.env.CODEX_HOME);
+  if (process.env.RELEASE_PATH) {
+    const root=process.env.RELEASE_PATH;
+    const install=exec(process.env.ComSpec, ['/d','/c','Connect-Codex-GitHub-Updates.cmd'],{cwd:root,timeout:480000});
+    assert(install.includes('GitHub update source connected') && install.includes('v0.4.15 (git), enabled'),install);
+    assert(install.includes('MinGit ready'),install);
+    process.env.PATH += ';'+path.join(process.env.LOCALAPPDATA,'ProductImageAnnotation','tools','MinGit-2.56.1.2','cmd');
+    console.log('Public ZIP verified, .cmd installed without Git,',exec('git.exe',['--version']));
+    const again=exec(process.execPath, [path.join(root,'install','migrate.cjs')]);
+    assert(again.includes('v0.4.15 (git), enabled'),again);
+    console.log('Repeat installer passed');
+  } else {
+    codex('plugin','marketplace','add',project);
+    codex('plugin','add',pluginId);
+  }
+  const host = await startAppServer(fixture);
+  let browser;
+  try {
+    const threadId = (await host.rpc('thread/start',{cwd:fixture,ephemeral:true})).thread.id;
+    await checkVersion(host,threadId,'0.4.15');
+    await tool(host,threadId,'open_product_image_annotation');
+    const html = (await host.rpc('mcpServer/resource/read',{threadId,server,uri:'ui://product-image-annotation/canvas.html'})).contents[0].text;
+    assert(html.includes('Ctrl + Enter') && html.includes('data-tool="protect"'));
+    assert.equal(getSha(html),'b7b4548c37568168cb2817b626efb3e3dc4ddc131ccf05efb659f47db9794cba');console.log('MCP and Windows canvas',getSha(html));
+    browser = await chromium.launch({channel:'msedge',headless:true});
+    const page=await browser.newPage({viewport:{width:390,height:780}});
+    page.setDefaultTimeout(12000);
+    const messages=[],downloads=[];
+    await page.exposeFunction('bridge',async ({method,params})=>{
+      if(method==='ui/initialize')return {hostCapabilities:{downloadFile:{}},hostContext:{theme:'light'}};
+      if(method==='tools/call')return tool(host,threadId,params.name,params.arguments);
+      if(method==='ui/message')messages.push(params);
+      if(method==='ui/download-file')downloads.push(Buffer.from(params.contents[0].resource.blob,'base64'));
+      return {};
+    });
+    await page.setContent(`<style>body{margin:0}iframe{width:100vw;height:100vh;border:0}</style><script>window.onmessage=async e=>{let d=e.data;if(!d.id)return;try{const result=await bridge(d);e.source.postMessage({jsonrpc:"2.0",id:d.id,result},"*")}catch(err){e.source.postMessage({jsonrpc:"2.0",id:d.id,error:{message:err.message}},"*")}}</script><main></main>`);
+    const show=async()=>page.evaluate(h=>{const f=document.createElement('iframe');f.srcdoc=h;document.querySelector('main').replaceChildren(f)},html);
+    const el=id=>page.frameLocator('iframe').locator('#'+id);
+    await show();await el('historyButton:enabled').waitFor();
+    let png=await sharp({create:{width:512,height:512,channels:3,background:'#1544bf'}}).png().toBuffer();
+    const chooser=page.waitForEvent('filechooser');await el('drop').click();await (await chooser).setFiles({name:'blue.png',mimeType:'image/png',buffer:png});
+    await el('canvas').waitFor();await el('saveStatus').filter({hasText:'已存草稿'}).waitFor();
+    await el('prompts').click();await el('newPrompt').click();
+    await el('promptName').fill('测试色彩');await el('promptBody').fill('保留纹理');await el('savePrompt').click();
+    await el('promptList button[data-use]').filter({hasText:'测试色彩'}).click();
+    assert.equal(await el('taskText').inputValue(),'保留纹理');
+    const colors=['#ed6e5b','#d18d24','#518ba3','#1ecaa8'];
+    const refs=await Promise.all(colors.map(async (background,i)=>({name:'detail'+i+'.png',mimeType:'image/png',buffer:await sharp({create:{width:32+i,height:36,channels:3,background}}).png().toBuffer()})));
+    await el('referenceUpload').setInputFiles(refs);
+    const purposes=['颜色','纹理','标志','结构'];
+    for(let i=0;i<4;i++){await el('referenceCard button[data-ref="'+i+'"]').click();await el('referencePurpose').fill(purposes[i]);await el('closeReference').click()}
+    await el('saveStatus').filter({hasText:'已存草稿'}).waitFor();await sleep(650);
+    const r=await el('canvas').boundingBox();
+    await page.mouse.move(r.x+r.width*.28,r.y+r.height*.28);await page.mouse.down();await page.mouse.move(r.x+r.width*.72,r.y+r.height*.72,{steps:14});await page.mouse.up();
+    assert(await el('noteText').evaluate(v=>v===v.ownerDocument.activeElement));
+    await page.keyboard.insertText('改为绿色');await page.keyboard.press('Enter');await page.keyboard.insertText('只改框内');
+    await el('saveStatus').filter({hasText:'已存草稿'}).waitFor();await sleep(750);
+    assert.equal(messages.length,0);
+    await show();await el('canvas').waitFor();await sleep(450);
+    const restored=(await tool(host,threadId,'product_image_draft',{action:'read'})).structuredContent;
+    assert.equal(restored.state.annotations[0].text,'改为绿色\n只改框内');
+    assert.deepEqual(restored.state.references.map(r=>r.purpose),purposes);
+    console.log('PASS prompts, four references, purposes and draft');
+    if(!await el('noteText').isVisible())await el('markers button').first().click();
+    const note=el('noteText');await note.focus();await note.dispatchEvent('compositionstart');await page.keyboard.press('Control+Enter');await note.dispatchEvent('compositionend');await sleep(330);assert.equal(messages.length,0);
+    await note.fill('改为绿色，保留框外');await page.keyboard.press('Control+Enter');
+    await el('runStatus').filter({hasText:'已发送'}).waitFor();
+    const id=await el('runId').textContent();
+    assert.equal(messages.length,1);assert(messages[0].content[0].text.includes(id));assert.equal(messages[0]._meta['openai/message'].target,'active');
+    const inputs=(await tool(host,threadId,'read_product_image_edit',{id})).structuredContent;
+    assert.equal(inputs.referenced_image_paths.length,5);
+    assert.deepEqual(inputs.references.map(r=>r.purpose),purposes);
+    for(let i=0;i<4;i++)assert.equal((await sharp(inputs.referenced_image_paths[i+1]).metadata()).width,32+i);
+    console.log('PASS one message and five ordered model input files. No model call.');
+    const candidatePath=path.join(path.dirname(inputs.files['source.png']),'candidate.png');
+    const dims=await sharp(inputs.files['crop.png']).metadata();
+    await sharp({create:{width:dims.width,height:dims.height,channels:3,background:'#36a36f'}}).png().toFile(candidatePath);
+    const {output}=(await tool(host,threadId,'finish_product_image_edit',{id,candidatePath})).structuredContent;
+    await el('download:enabled').waitFor({timeout:20000});await el('download').click();await sleep(850);
+    await el('exportStatus').filter({hasText:'已保存终稿'}).waitFor({timeout:30000});
+    const final=await fs.readFile(output);const copied=await el('exportPath').textContent();
+    assert((await fs.readFile(copied)).equals(final));
+    const duplicate=(await tool(host,threadId,'export_product_image_final',{id,action:'save'})).structuredContent;
+    assert.notEqual(duplicate.path,copied);assert((await fs.readFile(duplicate.path)).equals(final));
+    console.log('PASS two saved PNGs, no overwrite, same bytes');
+    const raw=await sharp(final).removeAlpha().raw().toBuffer();assert.equal(raw[0],21);assert.equal(raw[(512*256+256)*3+1],163);
+    await show();await el('download:enabled').waitFor();assert.equal(await el('runId').textContent(),id);assert.equal(messages.length,1);
+    console.log('PASS Windows x64, Codex App Server, Edge 390px, draft restore, IME guard, Ctrl+Enter once, synthetic local edit, identical download and reopen', getSha(final));
+  } finally {await browser?.close();await host.close()}
+}
+verify().catch(err=>{console.error(err);process.exitCode=1});
