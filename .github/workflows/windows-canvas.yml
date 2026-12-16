@@ -6,6 +6,10 @@ permissions:
   contents: read
 jobs:
   upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        path_mode: [minimal, normal]
     runs-on: windows-latest
     timeout-minutes: 16
     steps:
@@ -32,13 +36,17 @@ jobs:
           if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '4bc276f12456fd6ef1fdc40199d2c1ac58b2faf768f83d563f1ca833f76c4ec0') { throw 'Windows ZIP digest mismatch' }
           Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\release"
           $env:RELEASE_PATH = "$env:RUNNER_TEMP\release\Product-Image-Annotation-Windows-x64"
+          $env:ORIGINAL_PATH = $env:Path
+          $env:CHECK_PATH = '${{ matrix.path_mode }}'
           $env:Path = "$env:RUNNER_TEMP\codex-plugin-verification;$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
           if (Get-Command git.exe -ErrorAction SilentlyContinue) { throw 'Git already present' }
           $before = [Environment]::GetEnvironmentVariable('Path','User')
           & "$env:RELEASE_PATH\bin\node.exe" .\test\canvas-check.cjs
-          if ($LASTEXITCODE) { exit 1 }
+          $testResult = $LASTEXITCODE
           $after = [Environment]::GetEnvironmentVariable('Path','User')
           if (!$after.StartsWith([string]$before) -or $after -notmatch 'ProductImageAnnotation') {throw 'Missing MinGit or user Path changed unexpectedly'}
           $env:Path += ";$after"
           if ((Get-Command git.exe).Source -notlike '*ProductImageAnnotation*') {throw 'MinGit was not persisted'}
           git --version
+          Write-Output 'PASS persisted user MinGit'
+          exit $testResult

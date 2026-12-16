@@ -102,6 +102,13 @@ async function verify() {
     const again=exec(process.execPath, [path.join(root,'install','migrate.cjs')]);
     assert(again.includes('v0.4.15 (git), enabled'),again);
     console.log('Repeat installer passed');
+    if(process.env.CHECK_PATH === 'normal') {
+      process.env.PATH += ';' + process.env.ORIGINAL_PATH;
+    }
+    delete process.env.ORIGINAL_PATH;
+    const minGit=exec('where.exe',['git.exe']).split(/\r?\n/)[0];
+    assert(minGit.includes('ProductImageAnnotation'));
+    console.log('Check mode',process.env.CHECK_PATH, 'user MinGit first');
   } else {
     codex('plugin','marketplace','add',project);
     codex('plugin','add',pluginId);
@@ -177,7 +184,20 @@ async function verify() {
     const dims=await sharp(inputs.files['crop.png']).metadata();
     await sharp({create:{width:dims.width,height:dims.height,channels:3,background:'#36a36f'}}).png().toFile(candidatePath);
     const {output}=(await tool(host,threadId,'finish_product_image_edit',{id,candidatePath})).structuredContent;
-    await el('download:enabled').waitFor({timeout:20000});await el('download').click();await sleep(850);
+    await el('download:enabled').waitFor({timeout:20000});
+    const start=Date.now(), src=await fs.readFile(output);
+    const psCount=()=> (spawnSync('tasklist.exe',['/FI','IMAGENAME eq powershell.exe','/FO','CSV','/NH'],{encoding:'utf8',timeout:3000}).stdout||'').split(/\r?\n/).filter(l=>/^"powershell.exe"/i.test(l)).length;
+    const receiptPath=path.join(path.dirname(output),'last-export.txt');
+    async function observe(){
+      const saved=await fs.readFile(receiptPath,'utf8').catch(()=>null);
+      const file=saved && await fs.readFile(saved).catch(()=>null);
+      const intact=(await fs.readFile(output)).equals(src);
+      console.log('Observed ms',Date.now()-start,'PowerShell count',psCount(),'source OK',intact,'receipt',!!saved,'copy matches',!!file && file.equals(src));
+      return !!file && file.equals(src);
+    }
+    await observe();
+    await el('download').click();await sleep(850);
+    await observe();
     try {
       await el('exportStatus').filter({hasText:'已保存终稿'}).waitFor({timeout:30000});
     }catch(e){
@@ -185,8 +205,20 @@ async function verify() {
       console.log('Panel state',await el('runStatus').textContent());
       const receipt = path.join(path.dirname(output),'last-export.txt');
       console.log('Receipt exists',!!(await fs.stat(receipt).catch(()=>null)));
+      let found=await observe();
+      while(!found && Date.now()-start<100000) {await sleep(5000);found=await observe()}
+      await el('exportMessage button[data-export=source]').click();
+      try {
+        await el('exportStatus').filter({hasText:'原单终稿路径'}).waitFor({timeout:31000});
+        const actual=await el('exportPath').textContent();
+        assert.equal(actual,output);
+        assert((await fs.readFile(actual)).equals(src));
+        console.log('PASS original path and bytes available after timeout',getSha(src));
+      }catch(failure){console.log('Fallback not confirmed',failure.name)}
+      await observe();
       throw e;
     }
+    await observe();
     console.log('Confirmed saved status in canvas');
     const final=await fs.readFile(output);const copied=await el('exportPath').textContent();
     assert((await fs.readFile(copied)).equals(final));
