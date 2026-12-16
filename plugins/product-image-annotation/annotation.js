@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const version = '0.4.14';
+  const version = '0.4.15';
   $('canvasVersion').textContent = '画布 v' + version;
   const embedded = window.parent !== window;
   const maxBytes = 8 * 1024 * 1024;
@@ -36,7 +36,10 @@
     pan: '按住拖动画布，松开即停。',
   };
   let photo;
-  let reference;
+  const maxReferences = 4;
+  let references = [];
+  let pendingReferences = 0;
+  let referenceQueue = Promise.resolve();
   let annotations = [];
   let selected = null;
   let highlighted = null;
@@ -87,9 +90,11 @@
     start.hidden = !embedded || !$('reconnect').hidden || view !== 'editor';
     start.textContent = busy ? '发送中…' : !connected ? '连接中…' : whole ? '整图发送'
       : edits > 1 && !invalid ? '发送 ' + edits + ' 处修改' : '发送';
-    start.disabled = busy || !connected || invalid || composing || Boolean(gesture || adjustment || touchTransform || pan);
+    start.disabled = busy || pendingReferences > 0 || !connected || invalid || composing || Boolean(gesture || adjustment || touchTransform || pan);
     start.title = onlyProtection ? '请框出要修改的地方' : invalid ? '请先写修改要求' : '发送给 Codex（Ctrl + Enter）';
-    $('download').hidden = !embedded || view !== 'run' || record?.status !== 'complete';
+    $('exportTools').hidden = $('download').hidden = !embedded || view !== 'run' || record?.status !== 'complete';
+    $('prompts').disabled = busy || isProtected(annotations[selected]);
+    $('followPrompts').disabled = busy || transmitting;
     const target = missing.find(index => index !== selected) ?? missing[0];
     const jump = $('missingNote');
     jump.hidden = !missing.length || (count === 1 && selected === 0);
@@ -117,6 +122,8 @@
     for (const name of ['toggleRole', 'fineTune', 'moreButton', 'replace', 'taskText', 'noteText', 'addReference', 'removeReference', 'removeNote', 'reverse', 'size', 'angle', 'resetAngle']) $(name).disabled = busy;
     for (const button of tools) button.disabled = busy || (button.dataset.tool === 'erase' && annotations[selected]?.tool !== 'brush');
     $('moveBrush').disabled = $('doneNote').disabled = busy;
+    $('addReference').disabled = busy || references.length >= maxReferences;
+    for (const card of $('referenceCard').children) card.disabled = busy;
   }
 
   function show(next) {
@@ -162,7 +169,7 @@
   }
 
   let revision = '';
-  let storedPhoto, storedReference, saveTimer;
+  let storedPhoto, saveTimer;
   let saving = Promise.resolve();
   let editNumber = 0;
 
@@ -193,23 +200,25 @@
     clearTimeout(saveTimer);
     saveTimer = undefined;
     const number = editNumber;
-    const image = photo, extra = reference;
+    const image = photo, extras = references.slice();
     const metadata = file => {
       if (!file) return;
       const { url, ...info } = file;
       return { ...info, mime: url.slice(5, url.indexOf(';')) };
     };
-    const state = JSON.stringify({ photo: metadata(image), reference: metadata(extra), annotations, drawingSizes,
+    const state = JSON.stringify({ photo: metadata(image), annotations, drawingSizes,
       instruction: $('taskText').value, selected, drawingTool, zoom, left: viewport.scrollLeft, top: viewport.scrollTop });
     saving = saving.then(async () => {
       if (number !== editNumber) return;
       const args = { action: 'save', revision, state };
       if (storedPhoto !== image) args.source = encoded(image.url);
-      if (extra && storedReference !== extra) args.reference = encoded(extra.url);
+      if (extras.length) {
+        const refs = await stageReferences(extras);
+        args.state = JSON.stringify({ ...JSON.parse(state), references: refs });
+      }
       const result = await callTool('product_image_draft', args, 45000);
       revision = result.structuredContent.revision;
       storedPhoto = image;
-      storedReference = extra;
       if (number === editNumber) {
         if ($('saveStatus').hasAttribute('data-error')) notice();
         saveLabel('已存草稿');
@@ -229,7 +238,7 @@
     await saving;
     if (revision) await callTool('product_image_draft', { action: 'clear', revision });
     revision = '';
-    storedPhoto = storedReference = undefined;
+    storedPhoto = undefined;
     saveLabel('');
   }
 
@@ -249,9 +258,16 @@
       const size = saved.state.drawingSizes?.[key];
       if (Number.isFinite(size)) drawingSizes[key] = clamp(size, 6, 120);
     }
+    const extras = [];
+    if (extra) extras.push({ ...restore(extra, saved.reference), purpose: '', index: 0 });
+    for (const ref of saved.state.references ?? []) {
+      const url = ref.from ? await preview(ref.from, 'reference', ref.index)
+        : imageUrl(await callTool('product_image_reference', { action:'read', token:ref.token }, 45000));
+      if (generation !== change) return false;
+      extras.push({ ...ref, url });
+    }
     storedPhoto = restore(image, saved.source);
-    storedReference = restore(extra, saved.reference);
-    editPhoto(storedPhoto, notes, storedReference, instruction);
+    editPhoto(storedPhoto, notes, extras, instruction);
     if (notes[index]) openNote(index, false, false);
     if (tools.some(button => button.dataset.tool === tool) || tool === 'moveBrush') selectTool(tool);
     zoom = clamp(magnification || 1, 1, 12);
@@ -277,7 +293,9 @@
     try {
       await clearDraft();
       ++change;
-      photo = reference = undefined;
+      photo = undefined;
+      references = [];
+      renderReference();
       annotations = [];
       selected = null;
       $('photo').removeAttribute('src');
@@ -293,7 +311,7 @@
   };
 
   function allowReplace() {
-    if (view === 'editor' ? (!reference && !annotations.length && !$('taskText').value.trim()) : !revision) return Promise.resolve(true);
+    if (view === 'editor' ? (!references.length && !annotations.length && !$('taskText').value.trim()) : !revision) return Promise.resolve(true);
     const dialog = $('replaceDialog');
     if (dialog.open) return Promise.resolve(false);
     dialog.returnValue = 'cancel';
@@ -337,34 +355,128 @@
     moreMenu.style.left = 'auto';
     moreMenu.style.bottom = 'auto';
   });
-  $('addReference').onclick = fileInput('referenceUpload', async ([file]) => {
-    if (view !== 'editor' || busy) return;
+  async function stageReferences(list) {
+    const refs = [];
+    for (const ref of list) {
+      const { name, purpose } = ref;
+      if (ref.from) {
+        refs.push({ name, purpose, from:ref.from, index:ref.index });
+      } else {
+        if (!ref.token) {
+          const result = await callTool('product_image_reference', { action:'save', image:encoded(ref.url) }, 45000);
+          ref.token = result.structuredContent?.token;
+          if (!ref.token) throw new Error('参考图未保存，请重试。');
+        }
+        refs.push({ name, purpose, token:ref.token });
+      }
+    }
+    return refs;
+  }
+
+  const referenceDialog = $('referenceDialog');
+  let editingRef;
+  function referenceError(text = '') {
+    if (!referenceDialog.open) return notice(text, !!text);
+    $('refError').hidden = !text;
+    $('refError').textContent = text;
+  }
+
+  function addReferences(files, replace) {
+    if (view !== 'editor' || busy || !files.length) return;
     const generation = change;
-    try {
-      const extra = await localPhoto(file, maxReferencePixels);
-      if (generation !== change || view !== 'editor' || busy) return;
-      reference = extra;
+    ++pendingReferences;
+    controls();
+    referenceQueue = referenceQueue.then(async () => {
+      if (generation !== change || view !== 'editor') return;
+      if (!replace && references.length + files.length > maxReferences) throw new Error('每单最多 4 张参考图，请减少数量后再添加。');
+      if (replace && files.length !== 1) throw new Error('请一次更换一张参考图。');
+      const next = [];
+      for (const file of files) next.push({ ...await localPhoto(file, maxReferencePixels), purpose:'' });
+      if (generation !== change || view !== 'editor') return;
+      if (replace) {
+        const index = references.indexOf(replace);
+        if (index < 0) return;
+        next[0].purpose = replace.purpose;
+        references[index] = next[0];
+        if (editingRef === replace && referenceDialog.open) openReference(next[0], index, true);
+      } else {
+        references.push(...next);
+      }
       changed();
       renderReference();
-      notice();
-    } catch (error) {
-      if (generation === change) notice(error.message, true);
-    }
-  });
+      referenceError();
+    }).catch(error => {
+      if (generation === change) referenceError(error.message);
+    }).finally(() => {
+      --pendingReferences;
+      controls();
+    });
+  }
+
+  $('addReference').onclick = fileInput('referenceUpload', files => addReferences(files));
+  $('replaceReference').onclick = fileInput('replaceReferenceUpload', files => addReferences(files, editingRef));
   $('removeReference').onclick = () => {
-    reference = undefined;
+    const index = references.indexOf(editingRef);
+    if (index < 0 || busy) return;
+    references.splice(index, 1);
+    referenceDialog.close();
     changed();
     renderReference();
   };
+  $('referencePurpose').oninput = () => {
+    if (!editingRef || busy) return;
+    editingRef.purpose = $('referencePurpose').value;
+    changed(220);
+    renderReference();
+  };
+  for (const button of $('purposeChoices').children) button.onclick = () => {
+    $('referencePurpose').value = button.textContent;
+    $('referencePurpose').oninput();
+    $('referencePurpose').focus();
+  };
+  referenceDialog.onclose = () => {
+    editingRef = undefined;
+    $('referencePreview').removeAttribute('src');
+    void flushDraft();
+  };
 
-  function renderReference() {
-    $('referenceCard').hidden = !reference;
-    $('addReference').hidden = Boolean(reference);
-    if (reference) {
-      $('referenceThumb').src = reference.url;
-      $('referenceName').textContent = reference.name;
-      $('referenceName').title = reference.name;
-    } else $('referenceThumb').removeAttribute('src');
+  function openReference(ref, index, editable) {
+    editingRef = editable ? ref : undefined;
+    $('refTitle').textContent = '参考图 ' + (index + 1);
+    $('refImageName').textContent = ref.name;
+    $('referencePreview').src = ref.url;
+    $('referencePurpose').value = ref.purpose;
+    $('referencePurpose').readOnly = !editable;
+    $('referencePurpose').placeholder = editable ? '例如，只参考杯盖的纹理' : '按本单说明参考';
+    $('referenceActions').hidden = $('purposeChoices').hidden = !editable;
+    $('refError').hidden = true;
+    if (!referenceDialog.open) referenceDialog.showModal();
+    if (editable) $('referencePurpose').focus();
+  }
+
+  function renderReference(list = references, editable = true) {
+    const container = editable ? $('referenceCard') : $('runRefList');
+    if (editable) {
+      $('addReference').textContent = list.length ? '＋ 参考图 ' + list.length + '/4' : '＋ 添加参考图';
+      $('addReference').disabled = busy || list.length >= maxReferences;
+    } else $('runRef').hidden = !list.length;
+    container.hidden = !list.length;
+    container.replaceChildren(...list.map((ref, index) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.dataset.ref = index;
+      card.title = '参考图 ' + (index + 1) + ' · ' + (ref.purpose || ref.name);
+      card.setAttribute('aria-label', card.title);
+      const image = document.createElement('img');
+      image.src = ref.url;
+      image.alt = '';
+      image.draggable = false;
+      const text = document.createElement('span');
+      text.textContent = (index + 1) + ' ' + (ref.purpose || (editable ? '用途' : '参考'));
+      card.append(image, text);
+      card.onclick = () => openReference(ref, index, editable);
+      return card;
+    }));
   }
 
   const filesDragged = event => event.dataTransfer?.types.includes('Files');
@@ -384,17 +496,35 @@
     void choose([...event.dataTransfer.files]);
   });
   window.addEventListener('paste', event => {
-    if (event.target.closest?.('textarea,input,dialog')) return;
-    const files = [...(event.clipboardData?.files ?? [])].filter(file => !file.type || file.type.startsWith('image/'));
-    if (!files.length) return;
+    if (event.target.closest?.('dialog') && !referenceDialog.open) return;
+    const data = event.clipboardData;
+    const files = [...(data?.files ?? [])].filter(file => !file.type || file.type.startsWith('image/'));
+    if (!files.length) {
+      for (const item of data?.items ?? []) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) files.push(file);
+        }
+      }
+    }
+    if (!files.length) {
+      if (view === 'editor' && (/^https?:\/\/\S+$/i.test(data?.getData('text/plain').trim()) ||
+          data?.getData('text/uri-list') || /<img\b/i.test(data?.getData('text/html')))) {
+        if (!event.target.closest?.('textarea,input')) event.preventDefault();
+        referenceError('请复制图片本身或粘贴截图，不能用网页链接添加参考图。');
+      }
+      return;
+    }
     event.preventDefault();
-    void choose(files);
+    if (view === 'editor' && photo) addReferences(files, editingRef);
+    else if (view === 'empty') void choose(files);
+    else if (view === 'run') notice('请先点「修改原批注」或「重新框选」，再粘贴参考图。');
   });
 
-  function editPhoto(next, items = [], extra, instruction = '') {
+  function editPhoto(next, items = [], extras = [], instruction = '') {
     ++change;
     photo = next;
-    reference = extra;
+    references = extras;
     annotations = items.length === 1 && wholeImage(items[0]) && !items[0].text.trim() && instruction ? [] : structuredClone(items);
     $('taskText').value = instruction;
     selected = null;
@@ -1543,8 +1673,11 @@
   const getJob = async id => (await callTool('get_product_image_edit', id ? { id } : {})).structuredContent;
   const setStatus = async (id, status) => (await callTool('set_product_image_edit_status', { id, status })).structuredContent;
 
-  async function preview(id, asset) {
-    const response = await callTool('get_product_image_edit_asset', { id, asset, mode: 'preview' });
+  async function preview(id, asset, index) {
+    return imageUrl(await callTool('get_product_image_edit_asset', { id, asset, mode: 'preview', index }));
+  }
+
+  function imageUrl(response) {
     const image = response.content?.find(item => item.type === 'image');
     if (!image) throw new Error('无法读取预览。');
     return 'data:' + image.mimeType + ';base64,' + image.data;
@@ -1631,7 +1764,7 @@
     if (follow ? view !== 'run' || $('follow').hidden || $('followSend').disabled : view !== 'editor' || $('primary').disabled) return;
     const entry = follow ? followDraft : null;
     const image = follow ? { ...record, url:recordImages.result, from:{id:record.id,asset:'result'} } : photo;
-    const extra = follow ? (record.referenceName && {from:record.id, name:record.referenceName, url:recordImages.reference}) : reference;
+    const extras = follow ? recordImages.references : references;
     const instruction = follow ? '' : $('taskText').value.trim();
     const items = follow ? record.annotations.flatMap((item, i) => isProtected(item) ? [item] :
       String(i) === $('followTarget').value ? [{...item,text:$('followText').value.trim()}] : [])
@@ -1655,8 +1788,7 @@
       if (image.forceNew) args.forceNew = true;
       if (image.from) args.from = image.from;
       else args.source = encoded(image.url);
-      if (extra?.from) args.referenceFrom = extra.from;
-      else if (extra) { args.reference = encoded(extra.url); args.referenceName = extra.name; }
+      if (extras.length) args.references = await stageReferences(extras);
       const saved = (await callTool('prepare_product_image_edit', args, 45_000)).structuredContent;
       if (!saved?.id || (!follow && saved.id !== draftId && !saved.reused)) throw new Error('Codex 未确认保存标注单。');
       if (follow && entry.revision) await followCall(entry,'clear').catch(() => {});
@@ -1669,8 +1801,10 @@
       }
       displayRecord({
         id, name:image.name, width:image.width, height:image.height, annotations:structuredClone(submitted), instruction,
-        previousId:image.from?.id, referenceName:extra?.name, status:saved.status, createdAt:Date.now(),
-      }, {source:image.url,reference:extra?.url});
+        previousId:image.from?.id, references:saved.references, status:saved.status, createdAt:Date.now(),
+      }, {source:image.url,references:extras.map((ref, index) => ({
+        ...saved.references[index], url:ref.url, from:id, index,
+      }))});
       await transmit();
     } catch (error) {
       notice(error.message, true);
@@ -1702,6 +1836,10 @@
         '调用 read_product_image_edit 读取本单要求和裁片。已有终稿就直接展示，否则用当前对话的内置 ImageGen 生成一张候选图。',
         '核对修改和保留项，调用 finish_product_image_edit，回写同一单并在当前聊天附上下载链接。',
         '确认无法完成时，调用 set_product_image_edit_status 标记 failed 并给出具体原因。',
+        ...(current.references?.length ? [
+          '此单共 ' + current.references.length + ' 张参考图，按 read_product_image_edit 返回的 referenced_image_paths 原样传入同一次内置 ImageGen 调用，包含底图和每张参考图。无法全部传入请报错，勿省略。',
+          ...current.references.map((ref, i) => '参考图 ' + (i + 1) + '：' + (ref.purpose || '按本单说明对照商品细节')),
+        ] : []),
         ...(current.instruction ? ['共用要求：' + current.instruction] : []),
         ...current.annotations.map((item, i) => (i + 1) + '. ' + (isProtected(item) ? protectionLabel : item.text.trim() || '按共用要求修改')),
       ].join('\n');
@@ -1767,9 +1905,6 @@
     $('editResult').hidden = record.status !== 'complete';
     $('follow').hidden = !recordImages.result || record.status !== 'complete';
     $('refreshRun').hidden = record.status === 'complete';
-    $('runRef').hidden = !recordImages.reference;
-    if (recordImages.reference) $('runRefImage').src = recordImages.reference;
-    else $('runRefImage').removeAttribute('src');
     controls();
     if (record.status === 'complete') {
       void setupFollow(record);
@@ -1871,8 +2006,11 @@
     ++change;
     record = next;
     recordImages = images;
+    renderReference(images.references, false);
     runSelection = null;
     $('runId').textContent = next.id;
+    $('exportMessage').hidden = true;
+    $('exportPath').textContent = '';
     $('jobDetails').open = false;
     $('copyId').textContent = '复制单号';
     $('previous').hidden = !next.previousId;
@@ -1912,13 +2050,15 @@
     try {
       const job = await getJob(id);
       if (!job?.id) throw new Error('找不到这条标注单。');
-      const [source, result, extra] = await Promise.all([
+      const [source, result, extras] = await Promise.all([
         preview(id, 'source'),
         job.status === 'complete' ? preview(id, 'result') : undefined,
-        job.referenceName ? preview(id, 'reference') : undefined,
+        Promise.all((job.references ?? []).map(async (ref, index) => ({
+          ...ref, url:await preview(id, 'reference', index), index, from:id,
+        }))),
       ]);
       if (generation !== change) return;
-      displayRecord(job, { source, result, reference: extra });
+      displayRecord(job, { source, result, references: extras });
       notice();
     } catch (error) {
       if (generation === change) notice(error.message, true);
@@ -1965,9 +2105,7 @@
     editPhoto({
       url, width: current.width, height: current.height, name: current.name, from: { id: current.id, asset },
       forceNew: !useResult && current.status === 'complete',
-    }, useResult ? [] : current.annotations, current.referenceName && {
-      url: recordImages.reference, name: current.referenceName, from: current.id,
-    }, useResult ? '' : current.instruction);
+    }, useResult ? [] : current.annotations, recordImages.references.map(ref => ({...ref})), useResult ? '' : current.instruction);
     changed();
     if (!useResult) notice('已恢复这单的原图和批注。');
   }
@@ -1987,22 +2125,165 @@
   $('editAgain').onclick = () => keepEditing(false);
   $('editResult').onclick = () => keepEditing(true);
 
-  async function download() {
-    if (!canDownload || !record.downloadInPanel) {
-      return notice('可从当前 Codex 回复中的下载链接保存全尺寸 PNG。');
-    }
-    $('download').disabled = true;
+  const presets = [
+    {name:'拆分单品',text:'将合图里的独立商品逐款拆分，保留原来的颜色、结构、材质和图案，商品完整居中，使用干净白底。'},
+    {name:'修复清晰度',text:'提高清晰度，修复模糊边缘和噪点，保持商品结构、原始色彩、文字与材质真实。'},
+    {name:'商品抠图',text:'抠出完整商品，背景透明，保留真实轮廓、镂空和半透明边缘，去掉杂边。'},
+    {name:'去水印',text:'仅去除画面中的水印，按周围纹理和光影自然补全，保留商品本身的商标、印花和文字。'},
+  ];
+  const picker = $('promptDialog');
+  let fieldForPrompt, editingPrompt, writingPrompt = false;
+
+  function promptFeedback(text, error = false) {
+    $('promptFeedback').textContent = text;
+    $('promptFeedback').toggleAttribute('data-error', error);
+  }
+
+  function usePrompt(text) {
+    const field = fieldForPrompt;
+    if (field.readOnly || field.disabled || !field.getClientRects().length) return;
+    const original = field.value;
+    const insert = original.trim() ? original.trimEnd() + '\n' + text : text;
+    if (insert.length > field.maxLength) return promptFeedback('合并后超过 500 字，请先精简当前要求。', true);
+    picker.close();
+    field.focus({preventScroll:true});
+    field.value = insert;
+    field.setSelectionRange(insert.length,insert.length);
+    field.dispatchEvent(new Event('input', {bubbles:true}));
+  }
+
+  function editPrompt(item, text = '') {
+    editingPrompt = item;
+    $('promptPicker').hidden = true;
+    $('promptEditor').hidden = false;
+    $('promptHeading').textContent = item ? '编辑常用提示词' : '新增常用提示词';
+    $('promptName').value = item?.name ?? '';
+    $('promptBody').value = item?.text ?? text;
+    $('deletePrompt').hidden = !item;
+    $('deletePrompt').textContent = '删除';
+    promptFeedback('');
+    $('promptName').focus();
+  }
+
+  let promptRequest = 0;
+  async function listPrompts() {
+    const requestId = ++promptRequest;
+    $('promptPicker').hidden = false;
+    $('promptEditor').hidden = true;
+    $('promptHeading').textContent = '常用提示词';
+    $('keepPrompt').hidden = !fieldForPrompt.value.trim();
+    promptFeedback(fieldForPrompt.value.trim() ? '选择后追加到当前要求，原文保留。' : '');
+    const render = items => {
+      $('promptList').replaceChildren(...items.map(item => {
+        const row = document.createElement('div');
+        const use = document.createElement('button');
+        use.dataset.use = item.id || item.name;
+        const title = document.createElement('span');
+        title.textContent = item.name;
+        const detail = document.createElement('span');
+        detail.className = 'small';
+        detail.textContent = use.title = item.text;
+        use.append(title,detail);
+        use.onclick = () => usePrompt(item.text);
+        row.append(use);
+        if (item.id) {
+          const edit = document.createElement('button');
+          edit.className = 'quiet';
+          edit.textContent = '编辑';
+          edit.onclick = () => editPrompt(item);
+          row.append(edit);
+        }
+        return row;
+      }));
+    };
+    $('promptList').replaceChildren();
+    $('newPrompt').disabled = $('keepPrompt').disabled = !embedded || !connected;
+    if (!embedded || !connected) return render(presets);
     try {
-      const reply = await callTool('get_product_image_edit_asset', { id: record.id, asset: 'result', mode: 'download' }, 45_000);
-      const result = await request('ui/download-file', { contents: reply.content }, 120_000);
-      notice(result?.isError ? '下载未确认，可重试或使用 Codex 回复里的链接。' : '已请求保存终稿。');
-    } catch (error) {
-      notice(error.message, true);
-    } finally {
-      $('download').disabled = false;
+      const {items} = (await callTool('product_image_prompts',{action:'list'})).structuredContent;
+      if (requestId === promptRequest) render([...items, ...presets]);
+    } catch {
+      if (requestId !== promptRequest) return;
+      render(presets);
+      promptFeedback('无法读取本机常用提示词，请重新打开。',true);
     }
   }
-  $('download').onclick = download;
+
+  async function changePrompt(action) {
+    if (writingPrompt) return;
+    const item = editingPrompt;
+    const args = {action};
+    if (item) Object.assign(args, {id:item.id, revision:item.revision});
+    if (action !== 'remove') Object.assign(args,{name:$('promptName').value,text:$('promptBody').value});
+    writingPrompt = true;
+    for (const el of $('promptEditor').elements) el.disabled = true;
+    try {
+      await callTool('product_image_prompts', args);
+      if (picker.open) await listPrompts();
+    } catch (error) { promptFeedback(error.message,true); }
+    finally {
+      writingPrompt = false;
+      for (const el of $('promptEditor').elements) el.disabled = false;
+    }
+  }
+  $('prompts').onclick = $('followPrompts').onclick = () => {
+    if (writingPrompt) return;
+    fieldForPrompt = view === 'run' ? $('followText') : $('noteInput').hidden ? $('taskText') : $('noteText');
+    if (fieldForPrompt.readOnly) return;
+    picker.showModal();
+    void listPrompts();
+  };
+  $('newPrompt').onclick = () => editPrompt();
+  $('keepPrompt').onclick = () => editPrompt(null, fieldForPrompt.value);
+  $('backPrompts').onclick = listPrompts;
+  $('promptEditor').onsubmit = event => { event.preventDefault(); void changePrompt(editingPrompt ? 'update' : 'create'); };
+  $('deletePrompt').onclick = () => {
+    if ($('deletePrompt').textContent === '确认删除') void changePrompt('remove');
+    else $('deletePrompt').textContent = '确认删除';
+  };
+
+  let exporting = false;
+  async function exportResult(action) {
+    if (exporting || view !== 'run' || record?.status !== 'complete') return;
+    const id = record.id;
+    const panel = $('exportMessage');
+    const report = (message, path = '', error = false) => {
+      if (record?.id !== id || view !== 'run') return;
+      panel.hidden = false;
+      $('exportStatus').textContent = message;
+      $('exportStatus').toggleAttribute('data-error', error);
+      $('exportPath').textContent = path;
+      panel.querySelector('[data-export=source]').hidden = !error;
+      panel.querySelector('[data-export=host]').hidden = !error || !canDownload || !record.downloadInPanel;
+    };
+    const buttons = [$('download'),$('exportMore'),...panel.querySelectorAll('[data-export]')];
+    exporting = true;
+    buttons.forEach(button => button.disabled = true);
+    $('exportMenu').hidePopover();
+    report(action === 'saveAs' ? '请选择保存位置…' : '正在核对终稿…');
+    try {
+      if (action === 'host') {
+        const reply = await callTool('get_product_image_edit_asset',{id,asset:'result',mode:'download'},45000);
+        const result = await request('ui/download-file',{contents:reply.content},120000);
+        report(result?.isError ? '下载未确认，可打开原件。' : 'Codex 未返回保存位置，可打开原件或另存为。');
+        return;
+      }
+      const result = (await callTool('export_product_image_final',{id,action},action === 'saveAs' ? 185000 : 30000)).structuredContent;
+      const labels = {saved:'已保存终稿',opened:'已交给系统打开',revealed:'已请求系统定位文件',source:'原单终稿路径',cancelled:'已取消保存'};
+      if (!Object.hasOwn(labels,result.status) || (result.status !== 'cancelled' && !result.path)) throw new Error('无法核实保存结果。');
+      report(labels[result.status], result.path);
+    } catch (error) {
+      report((/超时|timeout/i.test(error.message) ? '保存结果未确认，请先核对文件。' : error.message) + ' 可从原对话取回终稿。','',true);
+    } finally {
+      exporting = false;
+      buttons.forEach(button => button.disabled = false);
+    }
+  }
+  $('closeExport').onclick = () => { $('exportMessage').hidden = true; };
+  for (const [button, action] of Object.entries({download:'save',saveAs:'saveAs',openFinal:'open',revealFinal:'reveal',sourcePath:'source'})) {
+    $(button).onclick = () => exportResult(action);
+  }
+  for (const button of document.querySelectorAll('[data-export]')) button.onclick = () => exportResult(button.dataset.export);
   $('primary').onclick = () => sendDraft();
 
   $('historyButton').onclick = async () => {

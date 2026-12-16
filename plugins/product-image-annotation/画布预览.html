@@ -135,9 +135,20 @@ textarea,input[type=text]{border:1px solid var(--line);border-radius:7px;backgro
 #moveBrush[aria-pressed=true]{color:var(--accent)}
 .note-actions .done:hover{border-color:var(--ring)}
 .reference{border-top:1px solid var(--line);padding-top:6px;margin-top:10px}
-#referenceCard{display:flex;align-items:center;min-width:0;gap:6px}
-#referenceCard img{width:34px;height:34px;object-fit:contain;border:1px solid var(--line);border-radius:5px;background:var(--paper)}
-#referenceName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reference-list{display:flex;grid-column:1/-1;align-items:center;gap:5px;min-width:0}
+.reference-list button{display:flex;align-items:center;gap:4px;padding:3px;min-width:0;max-width:126px;flex:1 1 0;font-size:12px;border-color:var(--line);background:var(--shelf)}
+.reference-list img{width:30px;height:30px;object-fit:contain;border-radius:5px;background:var(--paper)}
+.reference-list span,#refImageName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#referencePreview{display:block;width:100%;max-height:42dvh;object-fit:contain;background:var(--shelf);border-radius:8px}
+#refImageName{margin:6px 0 12px}
+#referencePurpose{margin:5px 0 6px}
+#purposeChoices{display:flex;flex-wrap:wrap;gap:4px}
+#purposeChoices button{padding:3px 8px;min-height:30px;color:var(--accent);background:var(--shelf);font-size:13px}
+#referenceActions{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+#removeReference:hover{color:var(--error)}
+#runRefList{flex-wrap:wrap}
+#runRefList button{flex-basis:45%}
+@media(min-width:821px){#referenceCard{flex-wrap:wrap}#referenceCard button{flex-basis:45%}}
 .notice{padding:9px 0 0;overflow-wrap:anywhere;color:var(--muted);font-size:13px}
 .notice[data-error]{color:var(--error)}
 #notice{padding:8px 10px;margin-bottom:8px;background:var(--shelf);border-radius:8px}
@@ -160,7 +171,6 @@ textarea,input[type=text]{border:1px solid var(--line);border-radius:7px;backgro
 .run-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
 #runNotes{margin:6px 0 10px}
 #runId{overflow-wrap:anywhere;font:11px/1.5 ui-monospace,monospace;color:var(--muted);user-select:all}
-#runRef img{width:100%;max-height:96px;object-fit:contain}
 dialog{width:min(440px,calc(100% - 24px));max-height:85dvh;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);padding:15px}
 dialog::backdrop{background:#10251e72}
 .dialog-head,.dialog-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -197,9 +207,7 @@ dialog::backdrop{background:#10251e72}
   #editor .inspector{border:0;background:var(--paper);padding:0}
   #editor .reference{grid-column:2;grid-row:1;margin:0;padding:0;border:0;max-width:31vw}
   #editor .reference button{font-size:12px;padding:3px 5px;min-height:30px;color:var(--muted)}
-  #referenceCard{gap:2px}
-  #referenceThumb{width:26px;height:26px}
-  #referenceName{font-size:11px}
+  #editor:has(#referenceCard:not([hidden])) .viewport{height:clamp(142px,100dvh - var(--controls) - var(--fine-space) - 43px,1024px)}
   #noteSize{flex:1}
   #noteSize input{width:60px;min-width:26px}
 }
@@ -266,6 +274,33 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
 }
 @media(max-width:365px){#editor{--controls:352px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
+#editor .reference{display:flex;align-items:center;gap:3px;flex-wrap:wrap;max-width:none}
+#editor .reference button,#followPrompts{font-size:12px;min-height:30px;color:var(--accent);padding:3px 5px}
+#promptList{max-height:min(55dvh,430px);overflow:auto;margin-bottom:12px}
+#promptList>div{display:flex;align-items:center;border-bottom:1px solid var(--line);gap:4px}
+#promptList button[data-use]{flex:1;text-align:left;min-width:0;font-weight:600}
+#promptList button span{display:block;text-overflow:ellipsis;overflow:hidden;font-weight:400}
+#promptEditor label{display:block;margin:10px 0}
+#promptEditor :is(input,textarea){display:block;margin-top:4px}
+#promptEditor .dialog-actions{justify-content:flex-end}
+#deletePrompt{margin-right:auto;color:var(--error)}
+#promptFeedback:empty{display:none}
+#exportTools{display:flex;align-items:center}
+#exportTools #download{border-radius:8px 0 0 8px;padding-right:8px}
+#exportMore{border-radius:0 8px 8px 0;padding-inline:7px;border-left:1px solid #ffffff52}
+#exportMenu{margin:0;position:fixed;inset:auto 10px auto auto;top:55px;min-width:150px;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 32px #14271f20;background:var(--paper);padding:5px}
+#exportMenu button{display:block;width:100%;text-align:left;color:var(--ink)}
+#exportMessage{margin-bottom:10px;border-radius:10px;padding:9px 11px;background:var(--shelf);border:1px solid var(--line);font-size:13px}
+#exportPath{display:block;user-select:all;overflow-wrap:anywhere;margin:2px 0}
+#exportMessage button{min-height:28px;padding:3px 7px;color:var(--accent);font-weight:550}
+#closeExport{float:right}
+#exportStatus[data-error]{color:var(--error)}
+@media(max-width:380px){
+  header.top h1{font-size:14px}
+  header.top .actions button{padding-inline:5px}
+  .note-nav #inputHint:not([data-required]){display:none}
+  #editor .reference{gap:0}
+}
 </style>
 </head>
 <body>
@@ -275,13 +310,22 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
     <span id="previewOnly" class="small" title="请在 Codex 对话中打开「商品图标注」插件后发送" hidden>本地预览 · 不可发送</span>
     <button type="button" class="outline" id="reconnect" hidden>重新连接</button>
     <button type="button" id="historyButton" class="outline" hidden>修图记录</button>
-    <button type="button" id="download" class="primary" hidden>下载终稿</button>
+    <div id="exportTools" hidden>
+      <button type="button" id="download" class="primary" title="保存至下载文件夹" hidden>下载终稿</button>
+      <button type="button" class="primary" id="exportMore" popovertarget="exportMenu" aria-label="另存为或打开终稿">⌄</button>
+    </div>
   </div>
 </header>
+<div id="exportMenu" popover>
+  <button id="saveAs" type="button">另存为…</button>
+  <button id="openFinal" type="button">打开终稿</button>
+  <button id="revealFinal" type="button">打开所在文件夹</button>
+  <button id="sourcePath" type="button">查看原件路径</button>
+</div>
 <main>
   <p id="notice" class="notice" role="status" hidden></p>
   <input type="file" id="upload" accept="image/png,image/jpeg,image/webp" hidden>
-  <input type="file" id="referenceUpload" accept="image/png,image/jpeg,image/webp" hidden>
+  <input type="file" id="referenceUpload" multiple accept="image/png,image/jpeg,image/webp" hidden>
   <section id="empty" aria-label="打开商品图">
     <button type="button" id="drop" class="empty"><svg aria-hidden="true" width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="30" height="27" rx="6"/><circle cx="13" cy="16" r="2.5"/><path d="M5 29l8-7 5 4 9-10 7 7"/><circle cx="32" cy="30" r="8" fill="var(--accent)" stroke="var(--shelf)"/><path d="M28.5 30h7M32 26.5v7" stroke="var(--on-accent)"/></svg><strong>拖入商品图</strong><span>也可以点击选图，或直接粘贴</span><small class="small">PNG、JPG、WebP · 8 MB 以内</small></button>
   </section>
@@ -369,13 +413,23 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
         <button type="button" id="sharedSummary" hidden></button>
         <ol id="notes" aria-label="批注摘要" hidden></ol>
         <div class="reference">
-          <button id="addReference" type="button" title="可附 LOGO 原稿、色样或效果参考">＋ 添加参考图</button>
-          <div id="referenceCard" hidden><img id="referenceThumb" alt=""><span id="referenceName" class="small"></span><button id="removeReference" type="button" aria-label="移除参考图" class="quiet">移除</button></div>
+          <button id="prompts" type="button" aria-haspopup="dialog">☆ 常用提示词</button>
+          <button id="addReference" type="button" title="点击选图，或直接粘贴图片，最多 4 张">＋ 添加参考图</button>
         </div>
+        <div id="referenceCard" class="reference-list" role="group" aria-label="参考图，点击预览或说明用途" hidden></div>
       </aside>
     </div>
   </section>
   <section id="run" hidden aria-label="修图结果">
+    <div id="exportMessage" hidden>
+      <button id="closeExport" type="button" aria-label="收起保存结果">×</button>
+      <strong id="exportStatus" role="status"></strong><span id="exportPath" class="small"></span>
+      <button type="button" data-export="open">打开图片</button>
+      <button type="button" data-export="reveal">打开文件夹</button>
+      <button type="button" data-export="saveAs">另存为…</button>
+      <button type="button" data-export="source" hidden>查看原件</button>
+      <button type="button" data-export="host" hidden>通过 Codex 下载</button>
+    </div>
     <div class="run-head">
       <div><span id="runStatus" class="status-pill" role="status"></span><p id="runDetail" class="notice"></p></div>
       <div class="segmented" id="compare" role="group" aria-label="查看批注、原图和成图">
@@ -400,7 +454,7 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
           </div>
         </div>
         <div id="follow" hidden>
-          <div class="follow-title"><label for="followText">接着修改</label><span class="small" id="followHint"></span>
+          <div class="follow-title"><label for="followText">接着修改</label><button id="followPrompts" type="button">常用提示词</button><span class="small" id="followHint"></span>
             <select id="followTarget" aria-label="选择继续修改的区域" hidden></select>
           </div>
           <div class="follow-input">
@@ -420,7 +474,7 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
         <h2>本单批注</h2>
         <p id="runInstruction" hidden></p>
         <ol id="runNotes"></ol>
-        <div id="runRef" class="reference" hidden><p class="small">参考图</p><img id="runRefImage" alt="本单参考图"></div>
+        <div id="runRef" class="reference" hidden><p class="small">参考图</p><div id="runRefList" class="reference-list"></div></div>
         <details id="jobDetails"><summary>单据详情</summary><p id="runId"></p>
           <button id="copyId" type="button" class="outline">复制单号</button>
           <button id="previous" type="button" class="outline" hidden>查看上一版</button>
@@ -429,6 +483,38 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
     </div>
   </section>
 </main>
+<dialog id="promptDialog" aria-labelledby="promptHeading">
+  <div class="dialog-head"><h2 id="promptHeading">常用提示词</h2><form method="dialog"><button type="submit" aria-label="关闭常用提示词">关闭</button></form></div>
+  <div id="promptPicker">
+    <div id="promptList"></div>
+    <div class="dialog-actions"><button id="newPrompt" type="button" class="outline">＋ 新增</button>
+      <button type="button" id="keepPrompt">保存当前要求</button></div>
+  </div>
+  <form id="promptEditor" hidden>
+    <label>名称<input id="promptName" type="text" required maxlength="40" placeholder="例如，白底图"></label>
+    <label>常用要求<textarea id="promptBody" rows="4" required maxlength="500" placeholder="只保存这段文字"></textarea></label>
+    <div class="dialog-actions">
+      <button type="button" id="deletePrompt" class="quiet">删除</button>
+      <button type="button" id="backPrompts">返回</button>
+      <button type="submit" id="savePrompt" class="primary">保存</button>
+    </div>
+  </form>
+  <p role="status" class="notice" id="promptFeedback"></p>
+</dialog>
+<dialog id="referenceDialog" aria-labelledby="refTitle">
+  <div class="dialog-head"><h2 id="refTitle">参考图</h2><form method="dialog"><button type="submit" id="closeReference">关闭</button></form></div>
+  <img id="referencePreview" alt="参考图预览">
+  <p id="refImageName" class="small"></p>
+  <label for="referencePurpose">参考用途（可选）</label>
+  <input id="referencePurpose" type="text" maxlength="120" placeholder="例如，只参考杯盖的纹理">
+  <div id="purposeChoices"><button type="button">颜色</button><button type="button">纹理</button><button type="button">LOGO</button><button type="button">结构</button></div>
+  <p id="refError" role="status" class="notice" data-error hidden></p>
+  <div id="referenceActions" class="dialog-actions">
+    <button id="removeReference" class="quiet" type="button">移除</button>
+    <button id="replaceReference" class="outline" type="button">更换图片</button>
+    <input type="file" id="replaceReferenceUpload" accept="image/png,image/jpeg,image/webp" hidden>
+  </div>
+</dialog>
 <dialog id="history" aria-labelledby="historyTitle">
   <div class="dialog-head"><h2 id="historyTitle">修图记录</h2><form method="dialog"><button type="submit">关闭</button></form></div>
   <button id="restoreDraft" class="outline" type="button" hidden>回到未发送的草稿</button>
