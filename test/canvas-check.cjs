@@ -121,7 +121,15 @@ async function verify() {
     const messages=[],downloads=[];
     await page.exposeFunction('bridge',async ({method,params})=>{
       if(method==='ui/initialize')return {hostCapabilities:{downloadFile:{}},hostContext:{theme:'light'}};
-      if(method==='tools/call')return tool(host,threadId,params.name,params.arguments);
+      if(method==='tools/call'){
+        const stamp=Date.now();
+        if(params.name==='export_product_image_final')console.log('Export request from panel', params.arguments.action);
+        try{
+          const out=await tool(host,threadId,params.name,params.arguments);
+          if(params.name==='export_product_image_final'|| Date.now()-stamp>1500)console.log('MCP reply',params.name,Date.now()-stamp,out.structuredContent?.status||'ok');
+          return out;
+        }catch(e){console.log('MCP failed',params.name,Date.now()-stamp,e.message.slice(0,150));throw e}
+      }
       if(method==='ui/message')messages.push(params);
       if(method==='ui/download-file')downloads.push(Buffer.from(params.contents[0].resource.blob,'base64'));
       return {};
@@ -170,10 +178,19 @@ async function verify() {
     await sharp({create:{width:dims.width,height:dims.height,channels:3,background:'#36a36f'}}).png().toFile(candidatePath);
     const {output}=(await tool(host,threadId,'finish_product_image_edit',{id,candidatePath})).structuredContent;
     await el('download:enabled').waitFor({timeout:20000});await el('download').click();await sleep(850);
-    await el('exportStatus').filter({hasText:'已保存终稿'}).waitFor({timeout:30000});
+    try {
+      await el('exportStatus').filter({hasText:'已保存终稿'}).waitFor({timeout:30000});
+    }catch(e){
+      console.log('Visible save state',await el('exportStatus').textContent(),await el('exportStatus').isVisible(),await el('download').isEnabled());
+      console.log('Panel state',await el('runStatus').textContent());
+      const receipt = path.join(path.dirname(output),'last-export.txt');
+      console.log('Receipt exists',!!(await fs.stat(receipt).catch(()=>null)));
+      throw e;
+    }
+    console.log('Confirmed saved status in canvas');
     const final=await fs.readFile(output);const copied=await el('exportPath').textContent();
     assert((await fs.readFile(copied)).equals(final));
-    const duplicate=(await tool(host,threadId,'export_product_image_final',{id,action:'save'})).structuredContent;
+    console.log('Read saved PNG, checking second copy');const duplicate=(await tool(host,threadId,'export_product_image_final',{id,action:'save'})).structuredContent;
     assert.notEqual(duplicate.path,copied);assert((await fs.readFile(duplicate.path)).equals(final));
     console.log('PASS two saved PNGs, no overwrite, same bytes');
     const raw=await sharp(final).removeAlpha().raw().toBuffer();assert.equal(raw[0],21);assert.equal(raw[(512*256+256)*3+1],163);
