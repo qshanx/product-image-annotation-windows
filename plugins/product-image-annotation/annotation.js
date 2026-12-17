@@ -2503,7 +2503,7 @@
         report(result?.isError ? '下载未确认，可打开原件。' : 'Codex 未返回保存位置，可打开原件或另存为。');
         return;
       }
-      const result = (await callTool('export_product_image_final',{id,action},action === 'saveAs' ? 185000 : 30000)).structuredContent;
+      const result = (await callTool('export_product_image_final',{id,action},['save', 'saveAs'].includes(action) ? 185000 : 30000)).structuredContent;
       const labels = {saved:'已保存终稿',opened:'已交给系统打开',revealed:'已请求系统定位文件',source:'原单终稿路径',cancelled:'已取消保存'};
       if (!Object.hasOwn(labels,result.status) || (result.status !== 'cancelled' && !result.path)) throw new Error('无法核实保存结果。');
       report(labels[result.status], result.path);
