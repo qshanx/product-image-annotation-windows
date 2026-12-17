@@ -2,9 +2,51 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const version = '0.4.16';
-  $('canvasVersion').textContent = '画布 v' + version;
+  const version = '0.4.20';
+  $('canvasVersion').textContent = 'v' + version;
   const embedded = window.parent !== window;
+  const versionButton = $('canvasVersion');
+  const versionPanel = $('versionPanel');
+  const newer = value => /^\d+\.\d+\.\d+$/.test(value) && value.localeCompare(version, 'en', { numeric: true }) > 0;
+  let checking = false;
+  let versionTimer;
+  async function checkLocalVersion() {
+    if (checking) return;
+    clearTimeout(versionTimer);
+    const info = $('versionInfo');
+    if (!connected) {
+      info.textContent = '未连接 Codex，暂时无法检查更新。';
+      return;
+    }
+    checking = true;
+    try {
+      const { running, cached, update } = (await callTool('product_image_local_versions', {}, 4500)).structuredContent;
+      const available = newer(running) || newer(cached);
+      versionButton.toggleAttribute('data-update', available);
+      versionButton.title = available ? '发现新版，查看切换方法' : '查看更新状态';
+      if (newer(running)) {
+        info.textContent = '服务已更新至 v' + running + '。确认草稿已保存后，在本对话重新打开画布。';
+      } else if (newer(cached)) {
+        info.textContent = '已下载 v' + cached + '，当前仍为 v' + running + '。请先保存草稿，再重新打开画布。若仍显示旧版，请重启 Codex。';
+      } else if (running !== version) {
+        info.textContent = '当前服务为 v' + running + '，与画布版本不一致。';
+      } else {
+        info.textContent = ({
+          checking: '正在后台检查更新，可以继续修图。',
+          current: '已核对更新源，当前为最新版。',
+          pending: '更新源和运行版本不同，暂未确认新版已就绪。',
+          offline: '更新检查未完成，可继续使用当前版本。下次打开时会重试。',
+          local: '当前为本地安装，未启用 GitHub 自动更新。',
+        })[update] || '无法确认更新状态。';
+        if (update === 'checking') versionTimer = setTimeout(checkLocalVersion, 3000);
+      }
+    } catch {
+      info.textContent = '暂时无法核对版本，稍后可重新点击版本号。';
+    } finally { checking = false; }
+  }
+  versionPanel.addEventListener('toggle', event => {
+    if (event.newState === 'open') void checkLocalVersion();
+  });
   const maxBytes = 8 * 1024 * 1024;
   const maxPixels = 16_000_000;
   const maxReferencePixels = 40_000_000;
@@ -88,7 +130,7 @@
     const invalid = onlyProtection || (!instruction && (!count || missing.length > 0));
     const whole = !count || annotations.some(wholeImage);
     start.hidden = !embedded || !$('reconnect').hidden || view !== 'editor';
-    start.textContent = busy ? '发送中…' : !connected ? '连接中…' : whole ? '整图发送'
+    $('sendLabel').textContent = busy ? '发送中…' : !connected ? '连接中…' : whole ? '整图发送'
       : edits > 1 && !invalid ? '发送 ' + edits + ' 处修改' : '发送';
     start.disabled = busy || pendingReferences > 0 || !connected || invalid || composing || Boolean(gesture || adjustment || touchTransform || pan);
     start.title = onlyProtection ? '请框出要修改的地方' : invalid ? '请先写修改要求' : '发送给 Codex（Ctrl + Enter）';
@@ -104,7 +146,7 @@
     const hint = $('inputHint');
     hint.textContent = onlyProtection ? '再框出要修改的地方' : count > 1 || (count && selected === null) ? ''
       : invalid ? (count ? '修改这处' : '框选局部，或写整图要求') : whole ? '整图要求' : '修改要求';
-    hint.toggleAttribute('data-required', invalid && count > 0);
+    hint.toggleAttribute('data-required', Boolean(onlyProtection));
     $('returnNote').hidden = count !== 1 || selected !== null || missing.length > 0;
     for (const [index, entry] of Array.from($('notes').children).entries()) {
       entry.firstElementChild.toggleAttribute('data-missing', missing.includes(index));
@@ -113,7 +155,9 @@
     $('redo').disabled = busy || !redoStack.length;
     $('whole').disabled = busy || !!annotations.length;
     $('historyButton').disabled = busy || transmitting || !connected;
-    for (const name of ['newImage', 'editAgain', 'editResult']) $(name).disabled = busy || transmitting;
+    $('newImage').hidden = view === 'empty';
+    $('newImage').disabled = busy || transmitting || pendingReferences > 0 || Boolean(gesture || adjustment || pan || touchTransform) || (embedded && !connected);
+    for (const name of ['editAgain', 'editResult']) $(name).disabled = busy || transmitting;
     $('showResult').disabled = $('showComparison').disabled = !recordImages.result;
     $('previous').disabled = busy || transmitting;
     $('followText').disabled = $('followTarget').disabled = busy || transmitting;
@@ -128,6 +172,8 @@
 
   function show(next) {
     view = next;
+    $('editTools').hidden = next !== 'editor';
+    $('compare').hidden = next !== 'run';
     $('saveStatus').hidden = true;
     $('discardDraft').hidden = !embedded || view !== 'editor';
     for (const name of ['empty', 'editor', 'run']) $(name).hidden = name !== view;
@@ -168,6 +214,7 @@
     return { url, name: file.name || '粘贴的图片', width: image.naturalWidth, height: image.naturalHeight };
   }
 
+  let slot = '';
   let revision = '';
   let storedPhoto, saveTimer;
   let saving = Promise.resolve();
@@ -178,7 +225,7 @@
     label.hidden = !text || view !== 'editor';
     label.textContent = text;
     label.toggleAttribute('data-error', error);
-    label.title = error ? '点击重试' : '';
+    label.title = error ? '未保存，点击重试' : text;
   }
 
   function changed(delay = 0) {
@@ -210,7 +257,7 @@
       instruction: $('taskText').value, selected, drawingTool, zoom, left: viewport.scrollLeft, top: viewport.scrollTop });
     saving = saving.then(async () => {
       if (number !== editNumber) return;
-      const args = { action: 'save', revision, state };
+      const args = { action: 'save', slot, revision, state };
       if (storedPhoto !== image) args.source = encoded(image.url);
       if (extras.length) {
         const refs = await stageReferences(extras);
@@ -236,17 +283,16 @@
     clearTimeout(saveTimer);
     saveTimer = undefined;
     await saving;
-    if (revision) await callTool('product_image_draft', { action: 'clear', revision });
+    if (revision) await callTool('product_image_draft', { action: 'clear', slot, revision });
     revision = '';
     storedPhoto = undefined;
     saveLabel('');
   }
 
-  async function restoreDraft() {
+  async function restoreDraft(target = 'latest') {
     const generation = change;
-    const saved = (await callTool('product_image_draft', { action: 'read' }, 45000)).structuredContent;
+    const saved = (await callTool('product_image_draft', { action: 'read', slot: target }, 45000)).structuredContent;
     if (generation !== change) return false;
-    revision = saved?.revision ?? '';
     if (!saved?.state) return false;
     const { photo: image, annotations: notes, reference: extra, instruction, selected: index, drawingTool: tool, zoom: magnification, left, top } = saved.state;
     const restore = (meta, bytes) => {
@@ -267,6 +313,8 @@
       extras.push({ ...ref, url });
     }
     storedPhoto = restore(image, saved.source);
+    slot = saved.slot || '';
+    revision = saved.revision;
     editPhoto(storedPhoto, notes, extras, instruction);
     if (notes[index]) openNote(index, false, false);
     if (tools.some(button => button.dataset.tool === tool) || tool === 'moveBrush') selectTool(tool);
@@ -292,14 +340,10 @@
     controls();
     try {
       await clearDraft();
+      ++change;
       showEmptyCanvas();
     } catch (error) { notice(error.message, true); }
     finally { busy = false; controls(); }
-  };
-  $('restoreDraft').onclick = async () => {
-    $('history').close();
-    try { if (!await restoreDraft()) notice('当前对话已没有草稿。'); }
-    catch (error) { notice(error.message, true); }
   };
 
   function allowReplace() {
@@ -317,6 +361,7 @@
     const generation = ++change;
     try {
       const next = await localPhoto(files[0]);
+      if (view === 'empty') await saving;
       if (generation !== change || !(await allowReplace()) || generation !== change) return;
       editPhoto(next);
       changed();
@@ -337,10 +382,30 @@
 
   const chooseFile = fileInput('upload', choose);
   $('drop').onclick = chooseFile;
-  $('newImage').onclick = showEmptyCanvas;
+  $('newImage').onclick = async () => {
+    if (view === 'editor' && embedded) {
+      // Focus the drop target now so an immediate paste works even during a slow save.
+      if ($('saveStatus').hasAttribute('data-error')) changed();
+      const pending = flushDraft();
+      show('empty');
+      $('drop').focus({ preventScroll: true });
+      await pending;
+      if ($('saveStatus').hasAttribute('data-error')) {
+        ++change;
+        show('editor');
+        saveLabel('未保存 · 重试', true);
+        notice('草稿未保存，已保留当前图片和批注。请点击左上角重试。', true);
+        return;
+      }
+    } else ++change;
+    showEmptyCanvas();
+  };
 
   function showEmptyCanvas() {
-    ++change;
+    slot = randomId();
+    revision = '';
+    storedPhoto = undefined;
+    draftId = undefined;
     photo = undefined;
     references = [];
     annotations = [];
@@ -469,7 +534,7 @@
   function renderReference(list = references, editable = true) {
     const container = editable ? $('referenceCard') : $('runRefList');
     if (editable) {
-      $('addReference').textContent = list.length ? '＋ 参考图 ' + list.length + '/4' : '＋ 添加参考图';
+      $('referenceLabel').textContent = list.length ? '参考图 ' + list.length + '/4' : '参考图';
       $('addReference').disabled = busy || list.length >= maxReferences;
     } else $('runRef').hidden = !list.length;
     container.hidden = !list.length;
@@ -865,9 +930,20 @@
     viewport.toggleAttribute('data-pan', holdingSpace || drawingTool === 'pan');
   }
 
+  // Keep one set of tool buttons when the sidebar collapses.
+  const compactTools = matchMedia('(max-width: 539px)');
+  function fitTools() {
+    if (compactTools.matches) $('toolGroup').popover = 'auto';
+    else $('toolGroup').removeAttribute('popover');
+  }
+  compactTools.addEventListener('change', fitTools);
+  fitTools();
+
   function selectTool(tool) {
     if ((tool === 'erase' || tool === 'moveBrush') && annotations[selected]?.tool !== 'brush') tool = 'brush';
     drawingTool = tool;
+    $('toolPicker').firstElementChild.textContent = tools.find(b => b.dataset.tool === tool)?.textContent || '移图';
+    if ($('toolGroup').matches(':popover-open')) $('toolGroup').hidePopover();
     viewport.toggleAttribute('data-protecting', tool === 'protect');
     viewport.toggleAttribute('data-erase', tool === 'erase');
     viewport.toggleAttribute('data-brush', tool === 'brush');
@@ -892,6 +968,7 @@
     if (drawingTool === 'pan' && zoom === 1) hint = '先点 ＋ 放大，再按住拖动画布。';
     if (relevant && drawingTool === 'rectangle' && !wholeImage(item)) hint = '拖框移动 · 拉边缩放 · 旋转';
     $('hint').textContent = hint;
+    $('hint').toggleAttribute('data-default', hint === hints.rectangle);
     $('sizeLabel').textContent = drawingTool === 'brush' ? '笔刷大小' : drawingTool === 'erase' ? '橡皮大小' : relevant ? '选中范围' : '范围';
     if ($('sizeField').hidden) return;
     $('size').value = relevant && drawingTool === 'arrow' ? clamp(Math.round(item.diameter * $('sheet').clientWidth), 6, 120) : drawingSizes[drawingTool];
@@ -1306,7 +1383,7 @@
     $('sharedSummary').textContent = '共用要求 · ' + $('taskText').value.trim();
     $('taskPanel').hidden = Boolean(item);
     $('taskLabel').textContent = annotations.length ? '共用要求（选填）' : '整图要求';
-    $('taskText').placeholder = annotations.length ? '例如，保持原来的颜色和材质' : '例如，换成白底，保留自然阴影';
+    $('taskText').placeholder = annotations.length ? '例如，保持原来的颜色和材质' : '想怎么改？可以框选局部，也可以直接描述';
     $('notePanel').hidden = $('noteInput').hidden = !item;
     $('sheet').toggleAttribute('data-protect', isProtected(item));
     $('toggleRole').hidden = item?.tool !== 'rectangle' || wholeImage(item);
@@ -1321,7 +1398,7 @@
     if (item) {
       $('noteLabel').textContent = wholeImage(item) ? '整图修改说明' : '区域 ' + (selected + 1) + ' 的修改说明';
       $('noteText').value = isProtected(item) ? protectionLabel : item.text;
-      $('noteText').placeholder = annotations.length > 1 ? '第 ' + (selected + 1) + ' 处想怎么改？' : '这里想怎么改？';
+      $('noteText').placeholder = annotations.length > 1 ? '第 ' + (selected + 1) + ' 处想怎么改？' : '这处想怎么改？';
     }
     paintHandles(item);
     positionMarkers();
@@ -1907,6 +1984,7 @@
     const sending = transmitting && record.status === 'prepared';
     $('runStatus').textContent = sending ? '正在发送…' : pendingSend ? '发送待确认' : label;
     $('runStatus').dataset.state = record.status;
+    $('runHead').hidden = record.status === 'complete';
     $('runDetail').textContent = sending ? '已保存原图和批注。' : pendingSend ? '请核对当前聊天。刷新仅查询这单，不会再次发送。'
       : record.status === 'failed' && record.reason ? record.reason : details;
     $('retrySend').hidden = record.status !== 'prepared' || pendingSend || transmitting || busy;
@@ -2301,34 +2379,37 @@
   $('historyButton').onclick = async () => {
     await flushDraft();
     if (view === 'editor' && $('saveStatus').hasAttribute('data-error')) return notice('草稿尚未保存。请先点击左上角重试。', true);
-    $('restoreDraft').hidden = view === 'editor' || !revision;
     const dialog = $('history');
     $('historyList').textContent = '正在读取…';
     $('historyMessage').textContent = '';
     dialog.showModal();
     try {
-      const { jobs } = await getJob();
+      const [{ jobs }, saved] = await Promise.all([getJob(), callTool('product_image_draft', { action: 'list' })]);
+      const drafts = saved.structuredContent.drafts.filter(d => view !== 'editor' || d.slot !== slot);
       $('historyList').replaceChildren();
-      if (!jobs.length) {
+      if (!jobs.length && !drafts.length) {
         $('historyList').textContent = '可用聊天中的标注单编号找回。';
         return;
       }
-      for (const job of jobs) {
+      for (const job of [...drafts, ...jobs]) {
         const button = document.createElement('button');
         const label = document.createElement('span');
         const status = document.createElement('span');
         button.type = 'button';
         label.textContent = job.name;
         const summary = document.createElement('small');
-        summary.textContent = new Date(job.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' · ' +
-          (job.annotations.find(item => item.text.trim())?.text || job.instruction || '');
+        const draft = job.slot !== undefined;
+        summary.textContent = (job.createdAt || job.updatedAt ? new Date(job.createdAt || job.updatedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' · ' : '') +
+          (draft ? job.summary : job.annotations.find(item => item.text.trim())?.text || job.instruction || '');
         label.append(summary);
-        status.textContent = (statuses[job.status] ?? statuses.submitted)[0];
+        status.textContent = draft ? '草稿' : (statuses[job.status] ?? statuses.submitted)[0];
         status.className = 'small';
         button.append(label, status);
         button.onclick = async () => {
           dialog.close();
-          void showRecord(job.id);
+          if (!draft) return void showRecord(job.id);
+          try { if (!await restoreDraft(job.slot)) notice('这份草稿已移除。'); }
+          catch (error) { notice(error.message, true); }
         };
         $('historyList').append(button);
       }
@@ -2357,6 +2438,7 @@
       window.parent.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} }, '*');
       setTheme(host?.hostContext?.theme);
       connected = true;
+      void checkLocalVersion();
       canDownload = Boolean(host?.hostCapabilities?.downloadFile);
       controls();
       if (view !== 'empty' || change) { void flushDraft(); return; }

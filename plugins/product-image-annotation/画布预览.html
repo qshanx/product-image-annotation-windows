@@ -26,24 +26,16 @@ button[aria-pressed=true]{background:var(--active);border-color:var(--ring);font
 h1,h2,p{margin:0}
 h1{font-size:16px;font-weight:680}
 h2{font-size:13px;font-weight:650}
-header.top{position:sticky;z-index:3;top:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--paper)}
-header.top .identity{min-width:0}
-header.top .actions{display:flex;align-items:center;gap:5px}
-#fileName{display:block;max-width:55vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 main{padding:14px 16px 16px}
 .empty{display:grid;place-items:center;align-content:center;gap:10px;width:100%;min-height:clamp(200px,55dvh,500px);border:1px dashed var(--ring);border-radius:12px;background:var(--shelf);text-align:center;padding:24px;white-space:normal}
 .empty strong{font-size:17px;display:block;font-weight:650;margin-bottom:3px}
 .empty span{color:var(--muted);font-size:13px}
 body[data-drag] :is(.empty,.viewport){outline:2px solid var(--ring);outline-offset:-2px;background:var(--active)}
-.toolbar,.board-controls{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 10px;align-items:center}
-.toolbar{margin-bottom:8px}
-.toolbar .group,.segmented,.zoom-controls{display:inline-flex;align-items:center;gap:2px}
-.toolbar .draw-tools{padding:2px;background:var(--shelf);border:1px solid var(--line);border-radius:11px}
-.toolbar .draw-tools button{padding-inline:9px}
-.toolbar .edit-actions button,.zoom-controls button{min-width:38px;padding-inline:7px}
+.board-controls{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 10px;align-items:center}
 .toolbar .icon-button{display:grid;place-items:center}
 .toolbar .icon-button:disabled{opacity:.38}
-.zoom-controls{flex:none}
+.zoom-controls{display:inline-flex;align-items:center;gap:2px;flex:none}
+.zoom-controls button{min-width:38px;padding-inline:7px}
 .zoom-controls output{min-width:36px;line-height:1;display:inline-block;text-align:center;font-size:12px;font-variant-numeric:tabular-nums}
 .size{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;min-height:37px}
 .size input{width:84px;accent-color:var(--accent)}
@@ -51,7 +43,7 @@ body[data-drag] :is(.empty,.viewport){outline:2px solid var(--ring);outline-offs
 #moreMenu button{display:block;width:100%;text-align:left}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(172px,230px);gap:12px;align-items:start}
 .board{min-width:0}
-.viewport,.run-image{position:relative;overflow:auto;overscroll-behavior:contain;background-color:var(--stage);border:1px solid var(--line);border-radius:10px;height:clamp(224px,calc(100dvh - 185px),850px);scrollbar-width:thin}
+.viewport,.run-image{position:relative;overflow:auto;overscroll-behavior:contain;background-color:var(--stage);border:1px solid var(--line);border-radius:10px;height:clamp(224px,calc(100dvh - 142px),850px);scrollbar-width:thin}
 .viewport{touch-action:none;overflow-anchor:none}
 .viewport .center{min-width:100%;width:max-content;min-height:100%;display:grid;place-items:center}
 .sheet{position:relative}
@@ -59,8 +51,6 @@ body[data-drag] :is(.empty,.viewport){outline:2px solid var(--ring);outline-offs
 .sheet canvas,.markers,.target-handles{position:absolute;inset:0;width:100%;height:100%}
 .sheet canvas{touch-action:none;cursor:crosshair}
 .sheet canvas[data-move]{cursor:move}
-#saveStatus{font-size:12px;color:var(--accent);font-weight:400;white-space:nowrap}
-#saveStatus[data-error]{color:var(--error);cursor:pointer;text-decoration:underline}
 .viewport[data-erase] #brushTip{background:#fff6;box-shadow:0 0 0 1px #a94125}
 .viewport[data-erase] .handle,.viewport[data-erase] .marker,.viewport[data-brush] .handle,.viewport[data-brush] .marker[aria-pressed=true]{pointer-events:none;visibility:hidden}
 .handle.edge::after{width:16px;height:6px;transform:rotate(var(--edge))}
@@ -90,7 +80,6 @@ body[data-drag] :is(.empty,.viewport){outline:2px solid var(--ring);outline-offs
 #noteSize .size{min-height:31px}
 #noteSize .size input{width:100%;max-width:170px}
 .inspector{min-width:0;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--shelf)}
-#canvasVersion{display:block;padding:5px 10px;border-top:1px solid var(--line)}
 #sharedSummary,#runInstruction{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
 #sharedSummary{display:block;width:100%;text-align:left;background:var(--active);padding:5px 8px;font-size:12px;color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:30px}
 #runInstruction{margin-bottom:10px}
@@ -104,14 +93,8 @@ body[data-drag] :is(.empty,.viewport){outline:2px solid var(--ring);outline-offs
 #missingNote{text-decoration:underline;text-underline-offset:3px}
 #inputHint:empty{display:none}
 #composer,#notePanel,#sharedSummary,#notes{grid-column:1/-1;min-width:0}
-#composer{display:flex;align-items:flex-end;gap:6px;border:1px solid var(--line);background:var(--paper);border-radius:12px;padding:6px}
-#composer:focus-within{border-color:var(--ring);box-shadow:0 0 0 1px var(--ring)}
-#composer>div{flex:1;min-width:0}
 #composer label{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
 textarea,input[type=text]{border:1px solid var(--line);border-radius:7px;background:var(--paper);padding:7px 8px;width:100%;min-width:0}
-#composer textarea{display:block;resize:none;outline:0;padding:2px 4px;border:0;line-height:1.5;min-height:46px}
-#primary{min-height:36px;padding-inline:12px;font-size:13px}
-#primary:disabled{color:var(--muted);background:var(--stage);opacity:1}
 #notePanel{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 #angleField{flex-basis:100%}
 .note-actions{display:flex;align-items:center;gap:2px;flex-wrap:wrap;margin-left:auto}
@@ -123,14 +106,8 @@ textarea,input[type=text]{border:1px solid var(--line);border-radius:7px;backgro
 .num{display:grid;place-items:center;flex:none;width:21px;height:21px;border-radius:50%;color:var(--accent);background:var(--active);font-size:12px;font-weight:600}
 .marker[data-highlight]{box-shadow:0 0 0 4px #ffffffab,0 0 0 6px #08775b}
 #runOverlay,#runCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-#compare{flex-wrap:wrap}
-#compare button{font-size:13px;padding-inline:9px;min-height:34px}
 @media(min-width:821px){
   #editor .layout{grid-template-columns:minmax(0,1fr) 264px}
-  #editor .reference{grid-column:1/-1}
-  #composer{flex-wrap:wrap}
-  #composer>div{flex-basis:100%}
-  #primary{margin-left:auto}
 }
 #moveBrush[aria-pressed=true]{color:var(--accent)}
 .note-actions .done:hover{border-color:var(--ring)}
@@ -152,10 +129,10 @@ textarea,input[type=text]{border:1px solid var(--line);border-radius:7px;backgro
 .notice{padding:9px 0 0;overflow-wrap:anywhere;color:var(--muted);font-size:13px}
 .notice[data-error]{color:var(--error)}
 #notice{padding:8px 10px;margin-bottom:8px;background:var(--shelf);border-radius:8px}
-.run-head{display:flex;align-items:start;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.run-head{margin-bottom:10px}
 .status-pill{display:inline-flex;align-items:center;border-radius:100px;background:var(--active);color:var(--accent);font-size:12px;font-weight:650;padding:4px 9px}
 .status-pill[data-state=failed]{color:var(--error);background:var(--shelf)}
-.run-image{display:grid;place-items:center;overflow:hidden;height:clamp(224px,calc(100dvh - 226px),850px)}
+.run-image{display:grid;place-items:center;overflow:hidden;height:clamp(224px,calc(100dvh - 190px),850px)}
 .run-sheet{position:relative;display:grid;width:100%;height:100%;isolation:isolate}
 .run-sheet img{display:block;width:100%;height:100%;object-fit:contain;min-width:0;min-height:0;user-select:none}
 .comparison{position:absolute;inset:0;--split:50%}
@@ -186,8 +163,6 @@ dialog::backdrop{background:#10251e72}
 #previewOnly{white-space:nowrap}
 @media(max-width:820px){
   main{padding:9px 12px}
-  header.top{padding:7px 12px;gap:6px}
-  #fileName{display:none}
 
   .layout{grid-template-columns:minmax(0,1fr);gap:9px}
   .run-image{height:clamp(210px,53dvh,580px)}
@@ -195,40 +170,22 @@ dialog::backdrop{background:#10251e72}
   .board-controls{min-height:34px;padding:0;gap:4px}
   .board-controls .hint{flex:1 1 100px}
   .zoom-controls button{min-height:32px;padding:3px 5px;min-width:30px}
-  .toolbar{gap:3px 4px;margin-bottom:7px}
-  .toolbar .draw-tools button{padding-inline:7px}
-  #editor{--fine-space:0px;--controls:298px}
-  #editor:has(#angleField:not([hidden])){--fine-space:40px}
   #editor .inspector{position:relative}
   #notes{position:absolute;bottom:calc(100% + 4px);left:0;width:min(340px,100%);background:var(--paper);box-shadow:0 6px 24px #17251e21;border:1px solid var(--line);border-radius:12px;padding:4px;max-height:min(124px,25dvh);z-index:2}
   #notes button{min-height:34px;padding:5px}
   #notes button span+span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .viewport{height:clamp(142px,100dvh - var(--controls) - var(--fine-space),1024px)}
   #editor .inspector{border:0;background:var(--paper);padding:0}
-  #editor .reference{grid-column:2;grid-row:1;margin:0;padding:0;border:0;max-width:31vw}
-  #editor .reference button{font-size:12px;padding:3px 5px;min-height:30px;color:var(--muted)}
-  #editor:has(#referenceCard:not([hidden])) .viewport{height:clamp(142px,100dvh - var(--controls) - var(--fine-space) - 43px,1024px)}
   #noteSize{flex:1}
   #noteSize input{width:60px;min-width:26px}
 }
 @media(max-width:420px){
   h1{font-size:14px;white-space:nowrap}
-  header.top{gap:4px}
-  header.top button{font-size:13px;padding-inline:8px}
-  .toolbar .draw-tools button{padding-inline:4px}
-  .toolbar .edit-actions button{padding-inline:5px;min-width:32px}
-  #editor{--controls:314px}
   .angle,.note-actions{gap:3px}
-  #primary{padding-inline:9px}
   .note-nav{gap:2px}
   .note-nav button{padding-inline:3px}
-  #compare button{padding-inline:8px}
   .note-actions button{padding-inline:4px}
   #noteSize .size input{min-width:24px;width:60px}
-  .toolbar .draw-tools button{min-height:34px}
-  #saveStatus{display:block;font-size:11px}
 }
-@media(max-width:349px){#editor{--controls:352px}}
 @media(pointer:coarse){
   button,.toolbar button{min-height:44px;min-width:44px}
   .marker,.handle{min-width:0;min-height:0}
@@ -260,21 +217,15 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
 #jobDetails{border-top:1px solid var(--line);margin-top:8px;padding-top:6px}
 #jobDetails summary{cursor:pointer;font-size:12px;padding:6px 2px;color:var(--muted)}
 #runId{margin:4px 0 9px}
-#run:has(#follow:not([hidden])) .run-image{height:clamp(210px,100dvh - 336px,760px)}
-@media(max-width:820px){#run:has(#follow:not([hidden])) .run-image{height:clamp(176px,100dvh - 342px,610px)}}
+#run:has(#follow:not([hidden])) .run-image{height:clamp(210px,100dvh - 271px,760px)}
+@media(max-width:820px){#run:has(#follow:not([hidden])) .run-image{height:clamp(176px,100dvh - 275px,610px)}}
 @media(max-width:500px){
-  .toolbar .draw-tools button{padding-inline:5px;font-size:13px}
-  .toolbar .edit-actions button{min-width:29px;padding-inline:4px}
   .board-controls .hint{flex-basis:90px;text-wrap:balance}
 }
 @media(max-width:402px){
-  .toolbar .draw-tools button{padding-inline:3px}
-  .toolbar .edit-actions button{min-width:25px;font-size:13px;padding-inline:2px}
   .board-controls .hint{line-height:1.35}
 }
-@media(max-width:365px){#editor{--controls:352px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
-#editor .reference{display:flex;align-items:center;gap:3px;flex-wrap:wrap;max-width:none}
 #editor .reference button,#followPrompts{font-size:12px;min-height:30px;color:var(--accent);padding:3px 5px}
 #promptList{max-height:min(55dvh,430px);overflow:auto;margin-bottom:12px}
 #promptList>div{display:flex;align-items:center;border-bottom:1px solid var(--line);gap:4px}
@@ -286,8 +237,6 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
 #deletePrompt{margin-right:auto;color:var(--error)}
 #promptFeedback:empty{display:none}
 #exportTools{display:flex;align-items:center}
-#exportTools #download{border-radius:8px 0 0 8px;padding-right:8px}
-#exportMore{border-radius:0 8px 8px 0;padding-inline:7px;border-left:1px solid #ffffff52}
 #exportMenu{margin:0;position:fixed;inset:auto 10px auto auto;top:55px;min-width:150px;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 32px #14271f20;background:var(--paper);padding:5px}
 #exportMenu button{display:block;width:100%;text-align:left;color:var(--ink)}
 #exportMessage{margin-bottom:10px;border-radius:10px;padding:9px 11px;background:var(--shelf);border:1px solid var(--line);font-size:13px}
@@ -296,26 +245,183 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
 #closeExport{float:right}
 #exportStatus[data-error]{color:var(--error)}
 @media(max-width:380px){
-  header.top h1{font-size:14px}
-  header.top .actions button{padding-inline:5px}
   .note-nav #inputHint:not([data-required]){display:none}
   #editor .reference{gap:0}
+}
+/* One persistent row. The middle group follows the active canvas. */
+header.top,.identity,.top h1,.top .actions,.toolbar,.top .group,#compare,.top button{display:flex;align-items:center}
+header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--paper);white-space:nowrap}
+.identity,.top h1{gap:7px;font-size:14px;line-height:1.3}
+#canvasVersion{color:var(--muted);font-size:11px;font-weight:450;font-variant-numeric:tabular-nums}
+#fileName{display:none}
+#saveStatus{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--muted)}
+#saveStatus::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ring)}
+#saveStatus[data-error]{color:var(--error);cursor:pointer;text-decoration:underline}
+#saveStatus[data-error]::before{background:var(--error)}
+.top .actions{margin-left:auto;gap:6px}
+.top button{min-height:32px;min-width:30px;justify-content:center;gap:4px;padding:4px 9px;font-size:13px;border-radius:7px}
+.toolbar{flex-wrap:nowrap;gap:8px;margin-right:auto}
+#compare,.toolbar .draw-tools:not([popover]){gap:1px;background:var(--shelf);padding:2px;border-radius:9px}
+#compare button,.draw-tools button{border-color:transparent;font-weight:500;color:var(--muted)}
+#compare button[aria-pressed=true],.draw-tools button[aria-pressed=true]:not([data-tool=protect]),#toolPicker{background:var(--active);color:var(--accent);font-weight:620}
+.top .edit-actions{border-left:1px solid var(--line);padding-left:6px}
+.top .edit-actions button{padding:3px;min-width:32px}
+.top #newImage{background:var(--active);border-color:transparent;color:var(--accent);font-weight:600}
+.top #newImage:hover{border-color:var(--ring)}
+#newImage svg,#download svg,#toolPicker{display:none}
+#historyButton{border-color:transparent}
+#download{border-radius:7px 0 0 7px}
+#exportMore{border-radius:0 7px 7px 0;border-left:1px solid #ffffff52;padding:3px;min-width:26px}
+#exportMenu{top:48px}
+#toolGroup[popover]{display:none}
+#toolGroup:popover-open{display:grid;grid-template-columns:repeat(2,1fr);gap:4px;position:fixed;inset:48px auto auto 8px;margin:0;padding:6px;background:var(--paper);border:1px solid var(--line);border-radius:11px;box-shadow:0 4px 18px #17251e21}
+#toolGroup:popover-open button{padding:7px 19px}
+@media(max-width:959px){
+  .top:has(#editTools:not([hidden])) .brand,#saveStatus:not([data-error]){font-size:0;gap:0}
+  .top:has(#editTools:not([hidden])) h1{gap:0}
+  header.top{gap:8px;padding:7px 10px}
+  .top button{padding-inline:7px}
+}
+@media(max-width:740px){
+  .top .brand{display:none}
+  .top .actions{gap:3px}
+  .top #historyButton svg{display:none}
+  #saveStatus[data-error]{font-size:0}
+  #saveStatus[data-error]::before{content:"重试";font-size:11px;background:none;width:auto;height:auto}
+  .top .edit-actions{padding-left:3px}
+  .toolbar{gap:4px}
+  .top button{padding-inline:6px}
+}
+@media(max-width:639px){
+  header.top{gap:5px;padding-inline:7px}
+  .top #historyButton svg{display:block}
+  #historyButton span,#download span{display:none}
+  #download svg{display:block}
+  .top .identity{gap:3px}
+  .top .edit-actions button{min-width:29px}
+  .top button{padding-inline:4px}
+}
+@media(max-width:539px){
+  #toolPicker{display:flex;padding-inline:7px;gap:1px}
+  .top #newImage{padding-inline:7px}
+  #compare button{font-size:12px}
+  .top #download{min-width:32px}
+}
+@media(max-width:429px){
+  header.top{padding-inline:6px;gap:4px}
+  .top #historyButton{min-width:27px}
+  #compare button{padding-inline:3px}
+  .top #exportMore{min-width:22px;padding:1px}
+}
+@media(max-width:374px){
+  #newImage span{display:none}
+  #newImage svg{display:block}
+  #compare button{font-size:11px;padding-inline:1px;min-width:26px}
+  .top #newImage{padding-inline:3px}
+  #canvasVersion{font-size:10px}
+}
+/* Keep version checks distinct from draft status. */
+.top #canvasVersion{padding:0;gap:2px;min-width:0;border:0}
+#canvasVersion[data-update]::after{content:"↑";font-size:13px;color:var(--accent);background:var(--active);border-radius:50%;width:17px;line-height:17px}
+#versionPanel{position:fixed;inset:49px auto auto 8px;margin:0;width:min(290px,100vw - 16px);padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);box-shadow:0 6px 24px #17251e21}
+#versionPanel p{font-size:13px;margin:6px 0}
+/* Product canvas and prompt composer */
+#editor .inspector{grid-template-columns:minmax(0,1fr);gap:5px}
+#editor #composer{min-width:0;border:1px solid var(--line);border-radius:16px;background:var(--paper);padding:10px;box-shadow:0 2px 6px #16281d08}
+#editor #composer:focus-within{border-color:var(--ring);box-shadow:0 0 0 2px color-mix(in srgb,var(--ring) 9%,transparent)}
+#editor #composer textarea{display:block;resize:none;outline:0;border:0;background:transparent;line-height:22px;padding:2px 4px;min-height:30px;max-height:96px;field-sizing:content}
+#editor #composer textarea::placeholder{color:var(--muted);opacity:.84}
+.compose-actions,#editor .reference,#editor .reference button,#editor #primary,#peek{display:flex;align-items:center;gap:5px}
+.compose-actions{justify-content:space-between;padding-top:6px}
+#editor .reference{flex-wrap:nowrap;margin:0;padding:0;border:0}
+#editor .reference button:hover:enabled,#peek:hover:enabled{color:var(--accent)}
+#editor #primary{min-height:33px;border:0;border-radius:18px;padding:5px 12px;color:var(--on-accent);font-size:13px;font-weight:600}
+#editor #primary:disabled{background:var(--stage);color:var(--muted);opacity:1}
+#referenceCard{margin:0 0 7px;gap:6px}
+#referenceCard button{border-radius:9px;background:var(--shelf)}
+#peek{font-weight:500;color:var(--muted)}
+#editor .board-controls{gap:6px;padding:2px 0;min-height:38px}
+.zoom-controls{margin-left:auto;gap:0}
+.zoom-controls button{min-height:30px;min-width:30px;padding:2px 6px;color:var(--muted)}
+#editor .board-controls .hint{text-align:center;font-size:12px}
+.board-controls .hint[data-default],.note-nav:not(:has(button:not([hidden]),[data-required])){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+@media(max-width:820px){
+  body:has(#editor:not([hidden])){display:grid;height:100dvh;grid-template-rows:auto minmax(0,1fr)}
+  body:has(#editor:not([hidden])) main{padding:8px 10px 10px;display:flex;flex-direction:column;min-width:0}
+  #editor{min-height:0;flex:1;display:flex;flex-direction:column}
+  #editor .layout{flex:1;min-height:0;grid-template-rows:minmax(142px,1fr) auto;gap:2px;align-items:stretch}
+  #editor .board{min-height:0}
+  #editor .viewport{height:auto;flex:1;min-height:0}
+  #editor .inspector{min-width:0}
+  #editor .board-controls{flex:none}
+}
+@media(max-width:540px){
+  #editor .board-controls .hint{order:5;flex-basis:100%;text-align:left;padding:0 4px}
+  #editor #composer{padding:8px;border-radius:14px}
+  #editor #composer textarea{font-size:13px}
+  #editor .reference{gap:1px}
+  #editor #primary{padding-inline:10px}
+  #editor .board-controls:has(#canvasSize .size:not([hidden])) .size input{width:64px}
+}
+@media(max-width:369px),(min-width:821px){
+  #prompts span{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  #editor #prompts{justify-content:center;min-width:30px}
+  #editor .reference{gap:0}
+  #editor #primary{padding-inline:9px;font-size:12px}
+  #editor #primary svg{display:none}
 }
 </style>
 </head>
 <body>
 <header class="top">
-  <div class="identity"><h1>商品图标注 <span id="saveStatus" role="status" hidden></span></h1><span id="fileName" class="small" hidden></span></div>
+  <div class="identity">
+    <h1><span class="brand">商品图标注</span><button type="button" id="canvasVersion" popovertarget="versionPanel" title="查看更新状态"></button></h1>
+    <span id="fileName" hidden></span>
+    <span id="saveStatus" role="status" hidden></span>
+  </div>
+    <div class="toolbar" id="editTools" hidden aria-label="画布工具">
+      <button type="button" id="toolPicker" popovertarget="toolGroup" aria-label="选择标注工具"><span>框选</span><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 10 5 5 5-5"/></svg></button>
+      <div id="toolGroup" class="group draw-tools" role="group" aria-label="选区工具">
+        <button type="button" data-tool="rectangle" aria-pressed="true" title="拖出矩形，可移动、缩放和旋转">框选</button>
+        <button type="button" data-tool="protect" aria-pressed="false" title="拖框保护，和修改区重叠时优先保留">保护</button>
+        <button type="button" data-tool="brush" aria-pressed="false" title="沿不规则轮廓涂抹，只改涂过的地方">涂选</button>
+        <button type="button" data-tool="erase" aria-pressed="false" title="擦掉当前涂选多出的部分">擦除</button>
+        <button type="button" data-tool="arrow" aria-pressed="false" title="点选或拖出箭头">指向</button>
+        <button type="button" data-tool="pan" aria-pressed="false" title="拖动画布，也可按住空格拖动">移图</button>
+      </div>
+      <div class="group edit-actions" role="group" aria-label="编辑">
+        <button type="button" id="undo" class="icon-button" aria-label="撤销" title="撤销 Ctrl+Z"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg></button>
+        <button type="button" id="redo" class="icon-button" aria-label="重做" title="重做 Ctrl+Y"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 5 5-5 5m5-5H10a6 6 0 0 0-6 6v2"/></svg></button>
+        <button type="button" id="moreButton" class="icon-button" title="更多" aria-label="更多" popovertarget="moreMenu"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1"/></svg></button>
+      </div>
+      <div id="moreMenu" popover aria-label="更多图像操作">
+        <button type="button" id="whole">整图修改</button>
+        <button type="button" id="discardDraft" hidden>放弃草稿</button>
+        <button type="button" id="replace">换图</button>
+      </div>
+    </div>
+      <div class="segmented" id="compare" hidden role="group" aria-label="查看批注、原图和成图">
+        <button type="button" class="outline" id="showNotes" aria-pressed="false">批注</button>
+        <button type="button" class="outline" id="showOriginal" aria-pressed="false">原图</button>
+        <button type="button" class="outline" id="showComparison" aria-pressed="false">对比</button>
+        <button type="button" class="outline" id="showResult" aria-pressed="true">成图</button>
+      </div>
   <div class="actions">
-    <span id="previewOnly" class="small" title="请在 Codex 对话中打开「商品图标注」插件后发送" hidden>本地预览 · 不可发送</span>
+    <span id="previewOnly" class="small" title="请在 Codex 对话中打开「商品图标注」插件后发送" hidden>仅预览</span>
     <button type="button" class="outline" id="reconnect" hidden>重新连接</button>
-    <button type="button" id="historyButton" class="outline" hidden>修图记录</button>
+    <button type="button" id="newImage" aria-label="新修一张" title="新修一张" class="outline" hidden><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5v14"/></svg><span>新修一张</span></button>
+    <button type="button" id="historyButton" aria-label="修图记录" title="修图记录" class="outline" hidden><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v5h5M3 9a9 9 0 1 1 .6 7M12 7v5l3 2"/></svg><span>修图记录</span></button>
     <div id="exportTools" hidden>
-      <button type="button" id="download" class="primary" title="保存至下载文件夹" hidden>下载终稿</button>
-      <button type="button" class="primary" id="exportMore" popovertarget="exportMenu" aria-label="另存为或打开终稿">⌄</button>
+      <button type="button" id="download" aria-label="下载终稿" class="primary" title="保存至下载文件夹" hidden><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span>下载终稿</span></button>
+      <button type="button" class="primary" id="exportMore" popovertarget="exportMenu" aria-label="另存为或打开终稿"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 10 5 5 5-5"/></svg></button>
     </div>
   </div>
 </header>
+<div id="versionPanel" popover>
+  <strong>自动更新</strong>
+  <p id="versionInfo" role="status"></p>
+  <span class="small">通过 Codex 更新，当前画布不会自动关闭。</span>
+</div>
 <div id="exportMenu" popover>
   <button id="saveAs" type="button">另存为…</button>
   <button id="openFinal" type="button">打开终稿</button>
@@ -331,27 +437,6 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
   </section>
   <canvas id="lens" hidden aria-hidden="true" width="264" height="264"></canvas>
   <section id="editor" aria-label="标注商品图" hidden>
-    <div class="toolbar" aria-label="画布工具">
-      <div class="group draw-tools" role="group" aria-label="选区工具">
-        <button type="button" data-tool="rectangle" aria-pressed="true" title="拖出矩形，可移动、缩放和旋转">框选</button>
-        <button type="button" data-tool="protect" aria-pressed="false" title="拖框保护，和修改区重叠时优先保留">保护</button>
-        <button type="button" data-tool="brush" aria-pressed="false" title="沿不规则轮廓涂抹，只改涂过的地方">涂选</button>
-        <button type="button" data-tool="erase" aria-pressed="false" title="擦掉当前涂选多出的部分">擦除</button>
-        <button type="button" data-tool="arrow" aria-pressed="false" title="点选或拖出箭头">指向</button>
-        <button type="button" data-tool="pan" aria-pressed="false" title="拖动画布，也可按住空格拖动">移图</button>
-      </div>
-      <div class="group edit-actions" role="group" aria-label="编辑">
-        <button type="button" id="undo" class="icon-button" aria-label="撤销" title="撤销 Ctrl+Z"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg></button>
-        <button type="button" id="redo" class="icon-button" aria-label="重做" title="重做 Ctrl+Y"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 5 5-5 5m5-5H10a6 6 0 0 0-6 6v2"/></svg></button>
-        <button type="button" id="moreButton" class="outline" popovertarget="moreMenu">更多</button>
-      </div>
-      <div id="moreMenu" popover aria-label="更多图像操作">
-        <button type="button" id="whole">整图修改</button>
-        <button type="button" id="discardDraft" hidden>放弃草稿</button>
-        <button type="button" id="replace">换图</button>
-        <small id="canvasVersion" class="small"></small>
-      </div>
-    </div>
     <div class="layout">
       <div class="board">
         <div class="viewport" id="viewport" tabindex="0" aria-label="图片画布，双指或按住修饰键滚动缩放，空格拖动" aria-describedby="hint">
@@ -366,7 +451,7 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
           </div>
         </div>
         <div class="board-controls">
-          <button type="button" id="peek" title="按住查看无标记原图，松开恢复">按住看原图</button>
+          <button type="button" id="peek" title="按住查看无标记原图，松开恢复"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/></svg>按住看原图</button>
           <p id="hint" class="hint"></p>
           <div id="canvasSize" class="size-slot"><label id="sizeField" class="size" hidden><span id="sizeLabel">范围</span><input id="size" type="range" min="6" max="120" value="40"></label></div>
           <div class="zoom-controls" role="group" aria-label="缩放">
@@ -384,15 +469,22 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
           <span id="inputHint" class="small" role="status"></span>
         </div>
         <div id="composer">
+          <div id="referenceCard" class="reference-list" role="group" aria-label="参考图，点击预览或说明用途" hidden></div>
           <div id="taskPanel">
             <label id="taskLabel" for="taskText">整图要求</label>
-            <textarea id="taskText" rows="2" maxlength="500" placeholder="说说你想怎么改" aria-describedby="inputHint"></textarea>
+            <textarea id="taskText" rows="1" maxlength="500" placeholder="说说你想怎么改" aria-describedby="inputHint"></textarea>
           </div>
           <div id="noteInput" hidden>
             <label id="noteLabel" for="noteText">修改说明</label>
-            <textarea id="noteText" rows="2" maxlength="500" placeholder="这里想怎么改？" aria-describedby="inputHint"></textarea>
+            <textarea id="noteText" rows="1" maxlength="500" placeholder="这里想怎么改？" aria-describedby="inputHint"></textarea>
           </div>
-          <button type="button" id="primary" class="primary" aria-keyshortcuts="Control+Enter" hidden>发送</button>
+          <div class="compose-actions">
+            <div class="reference">
+              <button id="addReference" type="button" title="添加参考图，也可以直接粘贴，最多 4 张"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v7M3 15V5a2 2 0 0 1 2-2M3 15l5-5 5 5 3-3M3 15v4a2 2 0 0 0 2 2h7M14 8h.1M18 15v7m-3.5-3.5h7"/></svg><span id="referenceLabel">参考图</span></button>
+              <button id="prompts" title="常用提示词" aria-label="常用提示词" type="button" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/></svg><span>常用提示词</span></button>
+            </div>
+            <button type="button" id="primary" class="primary" aria-keyshortcuts="Control+Enter" hidden><span id="sendLabel">发送</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button>
+          </div>
         </div>
         <div id="notePanel" hidden>
           <div id="noteSize" class="size-slot"></div>
@@ -412,11 +504,7 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
         </div>
         <button type="button" id="sharedSummary" hidden></button>
         <ol id="notes" aria-label="批注摘要" hidden></ol>
-        <div class="reference">
-          <button id="prompts" type="button" aria-haspopup="dialog">☆ 常用提示词</button>
-          <button id="addReference" type="button" title="点击选图，或直接粘贴图片，最多 4 张">＋ 添加参考图</button>
-        </div>
-        <div id="referenceCard" class="reference-list" role="group" aria-label="参考图，点击预览或说明用途" hidden></div>
+
       </aside>
     </div>
   </section>
@@ -430,14 +518,8 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
       <button type="button" data-export="source" hidden>查看原件</button>
       <button type="button" data-export="host" hidden>通过 Codex 下载</button>
     </div>
-    <div class="run-head">
+    <div class="run-head" id="runHead">
       <div><span id="runStatus" class="status-pill" role="status"></span><p id="runDetail" class="notice"></p></div>
-      <div class="segmented" id="compare" role="group" aria-label="查看批注、原图和成图">
-        <button type="button" class="outline" id="showNotes" aria-pressed="false">批注</button>
-        <button type="button" class="outline" id="showOriginal" aria-pressed="false">原图</button>
-        <button type="button" class="outline" id="showComparison" aria-pressed="false">对比</button>
-        <button type="button" class="outline" id="showResult" aria-pressed="true">成图</button>
-      </div>
     </div>
     <div class="layout">
       <div class="board">
@@ -467,7 +549,6 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
           <button type="button" id="retrySend" class="outline" hidden>发送这单</button>
           <button type="button" id="editAgain" class="outline">修改原批注</button>
           <button type="button" id="editResult" class="outline" hidden>重新框选</button>
-          <button type="button" id="newImage" class="quiet">新修一张</button>
         </div>
       </div>
       <aside class="inspector">
@@ -517,7 +598,6 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
 </dialog>
 <dialog id="history" aria-labelledby="historyTitle">
   <div class="dialog-head"><h2 id="historyTitle">修图记录</h2><form method="dialog"><button type="submit">关闭</button></form></div>
-  <button id="restoreDraft" class="outline" type="button" hidden>回到未发送的草稿</button>
   <div id="historyList"></div>
   <form id="findForm"><input id="jobLookup" type="text" aria-label="标注单编号" placeholder="输入标注单编号" required><button type="submit" class="outline">找回</button></form>
   <p id="historyMessage" class="notice" role="status"></p>
