@@ -1,0 +1,90 @@
+// Codex owns the marketplace and installation. Never load downloaded code into a running edit.
+import { execFile } from 'node:child_process';
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const run = promisify(execFile);
+const market = 'product-image-preview';
+const name = 'product-image-annotation';
+const windows = process.platform === 'win32';
+const expected = 'https://github.com/qshanx/product-image-annotation-' + (windows ? 'windows' : 'mac');
+const home = process.env.CODEX_HOME || path.join(homedir(), '.codex');
+const cache = path.join(home, 'plugins', 'cache', market, name);
+const folder = path.dirname(fileURLToPath(import.meta.url));
+let status = 'local';
+let nextCheck = 0;
+
+async function codexPath() {
+  const candidates = windows
+    ? [path.join(process.env.LOCALAPPDATA || '', 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')]
+    : ['/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
+       '/Applications/Codex.app/Contents/Resources/codex'];
+  if (windows && process.env.LOCALAPPDATA) {
+    const bin = path.join(process.env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin');
+    candidates.push(path.join(bin, 'codex.exe'));
+    for (const entry of await readdir(bin, { withFileTypes: true }).catch(() => [])) {
+      if (entry.isDirectory()) candidates.push(path.join(bin, entry.name, 'codex.exe'));
+    }
+  }
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (path.isAbsolute(dir)) candidates.push(path.join(dir, windows ? 'codex.exe' : 'codex'));
+  }
+  for (const candidate of candidates) {
+    if (path.isAbsolute(candidate) && (await stat(candidate).catch(() => null))?.isFile()) return candidate;
+  }
+  if (windows && process.env.SystemRoot) {
+    const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const { stdout } = await run(powershell, ['-NoProfile', '-NonInteractive', '-Command',
+      "Get-AppxPackage -Name 'OpenAI.Codex' | ForEach-Object { Join-Path $_.InstallLocation 'app\\resources\\codex.exe' }",
+    ], { cwd: home, windowsHide: true, timeout: 10000 });
+    for (const file of stdout.trim().split(/\r?\n/)) {
+      if (path.isAbsolute(file) && (await stat(file).catch(() => null))?.isFile()) return file;
+    }
+  }
+  throw Error('Codex CLI unavailable');
+}
+
+async function refresh(version) {
+  const executable = await codexPath();
+  const env = { ...process.env, CODEX_HOME: home, GIT_TERMINAL_PROMPT: '0' };
+  if (windows && env.LOCALAPPDATA) {
+    const git = path.join(env.LOCALAPPDATA, 'ProductImageAnnotation', 'tools', 'MinGit-2.56.1.2', 'cmd');
+    const key = Object.keys(env).find(k => k.toLowerCase() === 'path') || 'PATH';
+    env[key] = [env[key], git].filter(Boolean).join(path.delimiter);
+  }
+  const cli = async (...args) => {
+    const { stdout } = await run(executable, ['plugin', ...args, '--json'], {
+      cwd: home, windowsHide: true, timeout: 60000, env,
+    });
+    return JSON.parse(stdout);
+  };
+  const listing = await cli('list', '--marketplace', market);
+  const plugin = listing.installed.find(entry => entry.pluginId === name + '@' + market);
+  const source = plugin?.marketplaceSource;
+  if (!plugin?.enabled || !plugin.installed || source?.sourceType !== 'git' ||
+      source.source.replace(/\/$/, '').replace(/\.git$/, '') !== expected ||
+      (source.ref && source.ref !== 'main')) return 'local';
+  if (plugin.version !== version) return 'pending';
+  const result = await cli('marketplace', 'upgrade', market);
+  if (result.errors?.length || !result.selectedMarketplaces?.includes(market)) {
+    throw Error('Codex could not refresh this marketplace');
+  }
+  // Codex returns an empty upgradedRoots array if the Git snapshot is unchanged.
+  const root = result.upgradedRoots?.[0] ? path.join(result.upgradedRoots[0], 'plugins', name) : plugin.source.path;
+  const manifest = JSON.parse(await readFile(path.join(root, 'plugin.json'), 'utf8'));
+  if (manifest.name !== name || !/^\d+\.\d+\.\d+$/.test(manifest.version)) throw Error('Invalid marketplace response');
+  return manifest.version === version ? 'current' : 'pending';
+}
+
+export function checkForUpdate(version) {
+  if (status === 'checking' || Date.now() < nextCheck || folder !== path.join(cache, version)) return;
+  status = 'checking';
+  void refresh(version).then(value => { status = value; }, () => { status = 'offline'; }).finally(() => {
+    nextCheck = Date.now() + (status === 'offline' ? 5 : 60) * 60000;
+  });
+}
+
+export function updateStatus() { return status; }

@@ -1,7 +1,9 @@
+import { checkForUpdate, updateStatus } from './auto-update.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import sharp from 'sharp';
 import { prompts } from './prompts.mjs';
@@ -16,7 +18,7 @@ const jobs = path.join(process.env.PRODUCT_IMAGE_DATA, 'annotation-prototype');
 const jobPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const title = '商品图标注';
 const outputName = '修改终稿.png';
-const { version } = JSON.parse(await readFile(new URL('./plugin.json', import.meta.url), 'utf8'));
+const { version, name: pluginName } = JSON.parse(await readFile(new URL('./plugin.json', import.meta.url), 'utf8'));
 // An open session may outlive its versioned plugin directory during a local upgrade.
 // Serve the UI that matches this process, including when the panel is reopened.
 const [template, script] = await Promise.all(['./画布预览.html', './annotation.js'].map(file => readFile(new URL(file, import.meta.url), 'utf8')));
@@ -32,7 +34,30 @@ const assets = { source: 'source.png', reference: 'reference.png', result: outpu
 const maxReferences = 4;
 const refIndex = { type: 'integer', minimum: 0, maximum: maxReferences - 1 };
 const refFile = index => index ? 'reference-' + (index + 1) + '.png' : assets.reference;
+// Never load code from a neighbouring version or cross marketplace boundaries.
+async function localVersions() {
+  const folder = fileURLToPath(new URL('.', import.meta.url));
+  const parent = path.dirname(folder);
+  const current = { running: version, update: updateStatus() };
+  if (path.basename(folder) !== version || path.basename(parent) !== pluginName) return current;
+  const versions = (await readdir(parent, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && /^\d+\.\d+\.\d+$/.test(entry.name))
+    .map(entry => entry.name).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+  for (const candidate of versions) {
+    try {
+      const manifest = JSON.parse(await readFile(path.join(parent, candidate, 'plugin.json'), 'utf8'));
+      if (manifest.name === pluginName && manifest.version === candidate) return { ...current, cached: candidate };
+    } catch { /* A partially downloaded or retired version is not a usable manifest. */ }
+  }
+  return current;
+}
+
 const tools = [
+  {
+    name: 'product_image_local_versions',
+    description: '只读核对当前服务和本机同一插件缓存中的版本号。',
+    inputSchema: input({}), annotations: readOnly, _meta: appOnly,
+  },
   {
     name: 'product_image_prompts',
     description: '在本机管理常用要求，只保存标题和文字。',
@@ -60,7 +85,7 @@ const tools = [
     name: 'product_image_draft',
     description: '仅在当前对话保存、恢复或移除未提交的本机草稿，不发起修图。',
     inputSchema: input({
-      action: choice('read', 'save', 'clear'), revision: string, state: string, source: string, reference: string, followId: string,
+      action: choice('read', 'list', 'save', 'clear'), slot: string, revision: string, state: string, source: string, reference: string, followId: string,
     }, ['action']),
     _meta: appOnly,
   },
@@ -291,16 +316,32 @@ async function referenceFiles(list, thread) {
   return files;
 }
 
-async function discardUnusedReferences(thread, old, keep = []) {
+// The original draft.json remains readable. New canvases get separate manifests.
+async function draftEntries(dir) {
+  const entries = [];
+  for (const name of await optional(readdir(dir)) ?? []) {
+    const slot = name === 'draft.json' ? '' : name.slice(6, -5);
+    if (name !== 'draft.json' && (!jobPattern.test(slot) || name !== 'draft-' + slot + '.json')) continue;
+    const data = await optional(readJson(path.join(dir, name)));
+    if (data) entries.push({ slot, ...data });
+  }
+  return entries.sort((a,b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+}
+
+async function discardUnusedReferences(dir, thread, old, keep = []) {
+  let remaining;
   for (const {token} of old?.state?.references ?? []) {
     if (token && !keep.some(ref => ref.token === token)) {
+      // Identical reference images share a content-addressed file.
+      remaining ??= await draftEntries(dir);
+      if (remaining.some(d => d.state.references?.some(ref => ref.token === token))) continue;
       await rm(stagedReference(thread, token), { force: true }).catch(() => {});
     }
   }
 }
 
 // Keep image bytes separate. A brush movement only replaces the small state file.
-async function draft({ action, revision = '', state, source, reference, followId }, thread) {
+async function draft({ action, slot = '', revision = '', state, source, reference, followId }, thread) {
   if (!thread) throw new Error('无法确认当前对话，草稿未保存。');
   // Keep unfinished follow-ups with their own completed order, never in the
   // shared editor draft. An old panel may only clear its own revision.
@@ -325,12 +366,21 @@ async function draft({ action, revision = '', state, source, reference, followId
     return success('已存续修草稿',{revision:next.revision});
   }
   const dir = path.join(jobs, '.drafts', thread);
-  const manifest = path.join(dir, 'draft.json');
+  if (action === 'list') {
+    const drafts = (await draftEntries(dir)).map(({slot, state, updatedAt}) => ({
+      slot, name: state.photo.name, updatedAt,
+      summary: (state.annotations.find(a => a.text?.trim())?.text || state.instruction).slice(0, 70),
+    }));
+    return success('已读取草稿列表', { drafts });
+  }
+  if (action === 'read' && slot === 'latest') slot = (await draftEntries(dir))[0]?.slot ?? '';
+  if (typeof slot !== 'string' || (slot && !jobPattern.test(slot))) throw new Error('草稿编号无效。');
+  const manifest = path.join(dir, slot ? 'draft-' + slot + '.json' : 'draft.json');
   const old = await optional(readJson(manifest));
   const file = id => path.join(dir, id + '.image');
   if (action === 'read') {
     if (!old) return success('暂无草稿', {});
-    const data = { state: old.state, revision: old.revision };
+    const data = { slot, state: old.state, revision: old.revision };
     for (const key of ['source', 'reference']) {
       if (old[key]) data[key] = await readFile(file(old[key]), 'base64');
     }
@@ -340,7 +390,7 @@ async function draft({ action, revision = '', state, source, reference, followId
   if (action === 'clear') {
     await rm(manifest, { force: true });
     for (const asset of [old?.source, old?.reference]) if (asset) await rm(file(asset), { force: true });
-    await discardUnusedReferences(thread, old);
+    await discardUnusedReferences(dir, thread, old);
     return success('已移除草稿', {});
   }
   if (action !== 'save' || typeof state !== 'string' || state.length > 480000) throw new Error('草稿过大，请减少笔画。');
@@ -353,7 +403,7 @@ async function draft({ action, revision = '', state, source, reference, followId
   }
   if (next.annotations.length) readAnnotations(JSON.stringify(next.annotations), 'draft');
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const saved = { revision: randomUUID(), state: next };
+  const saved = { revision: randomUUID(), updatedAt: Date.now(), state: next };
   const temp = path.join(dir, saved.revision + '.tmp');
   const created = [];
   try {
@@ -380,7 +430,7 @@ async function draft({ action, revision = '', state, source, reference, followId
   for (const key of ['source', 'reference']) {
     if (old?.[key] && saved[key] !== old[key]) await rm(file(old[key]), { force: true }).catch(() => {});
   }
-  await discardUnusedReferences(thread, old, next.references);
+  await discardUnusedReferences(dir, thread, old, next.references);
   return success('草稿已保存', { revision: saved.revision });
 }
 
@@ -677,6 +727,8 @@ async function respond({ method, params = {} }) {
       const args = params.arguments ?? {};
       const thread = threadId(params._meta);
       switch (params.name) {
+        case 'product_image_local_versions':
+          return success('本机版本', await localVersions());
         case 'product_image_prompts':
           return success('常用提示词', await prompts(args));
         case 'export_product_image_final': {
@@ -686,6 +738,7 @@ async function respond({ method, params = {} }) {
           return success('终稿文件', await exportFinal(job, args.action));
         }
         case 'open_product_image_annotation': {
+          checkForUpdate(version);
           if (args.id) await loadJob(args.id, thread);
           return success('已打开商品图标注。', { ...(args.id && { id: args.id }) });
         }
