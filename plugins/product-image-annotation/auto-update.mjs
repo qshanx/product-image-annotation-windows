@@ -11,10 +11,16 @@ const market = 'product-image-preview';
 const name = 'product-image-annotation';
 const windows = process.platform === 'win32';
 const expected = 'https://github.com/qshanx/product-image-annotation-' + (windows ? 'windows' : 'mac');
-const home = process.env.CODEX_HOME || path.join(homedir(), '.codex');
+// App Server may omit CODEX_HOME from a plugin process. Verify the host's
+// plugin-data layout and, below, its matching versioned cache before using it.
+const dataParent = path.dirname(process.env.PRODUCT_IMAGE_DATA || '');
+const dataHome = path.resolve(dataParent, '../../..');
+const fromHost = path.relative(path.join(dataHome, 'plugins', 'data', 'agent-plugins'), dataParent) === '';
+const home = process.env.CODEX_HOME || (fromHost ? dataHome : path.join(homedir(), '.codex'));
 const cache = path.join(home, 'plugins', 'cache', market, name);
 const folder = path.dirname(fileURLToPath(import.meta.url));
-let status = 'local';
+let status = 'unknown';
+let connected = false;
 let nextCheck = 0;
 
 async function codexPath() {
@@ -63,10 +69,21 @@ async function refresh(version) {
   };
   const listing = await cli('list', '--marketplace', market);
   const plugin = listing.installed.find(entry => entry.pluginId === name + '@' + market);
-  const source = plugin?.marketplaceSource;
-  if (!plugin?.enabled || !plugin.installed || source?.sourceType !== 'git' ||
-      source.source.replace(/\/$/, '').replace(/\.git$/, '') !== expected ||
-      (source.ref && source.ref !== 'main')) return 'local';
+  if (!plugin || !plugin.installed) return 'unknown';
+  if (!plugin.enabled) return 'disabled';
+  const source = plugin.marketplaceSource;
+  if (source?.sourceType === 'local' && source.source) return 'local';
+  if (source?.sourceType !== 'git' || typeof source.source !== 'string') return 'unknown';
+  const url = source.source.replace(/\/$/, '').replace(/\.git$/, '');
+  if (url !== expected || (source.ref && source.ref !== 'main')) return 'other';
+  // Some CLI versions omit the ref even for an explicitly pinned branch.
+  const sourcePath = plugin.source?.path;
+  if (!sourcePath || !path.isAbsolute(sourcePath) || path.basename(sourcePath) !== name ||
+      path.basename(path.dirname(sourcePath)) !== 'plugins') return 'unknown';
+  const head = await readFile(path.resolve(sourcePath, '../../.git/HEAD'), 'utf8').catch(() => '');
+  if (!head.trim()) return 'unknown';
+  if (head.trim() !== 'ref: refs/heads/main') return 'other';
+  connected = true;
   if (plugin.version !== version) return 'pending';
   const result = await cli('marketplace', 'upgrade', market);
   if (result.errors?.length || !result.selectedMarketplaces?.includes(market)) {
@@ -79,11 +96,15 @@ async function refresh(version) {
   return manifest.version === version ? 'current' : 'pending';
 }
 
-export function checkForUpdate(version) {
-  if (status === 'checking' || Date.now() < nextCheck || folder !== path.join(cache, version)) return;
+export function checkForUpdate(version, manual = false) {
+  if (status === 'checking' || (!manual && Date.now() < nextCheck)) return;
+  if (path.relative(path.join(cache, version), folder) !== '') return;
   status = 'checking';
-  void refresh(version).then(value => { status = value; }, () => { status = 'offline'; }).finally(() => {
-    nextCheck = Date.now() + (status === 'offline' ? 5 : 60) * 60000;
+  connected = false;
+  void refresh(version).then(value => { status = value; }, () => {
+    status = connected ? 'offline' : 'unavailable';
+  }).finally(() => {
+    nextCheck = Date.now() + (status === 'current' || status === 'pending' ? 60 : 5) * 60000;
   });
 }
 
