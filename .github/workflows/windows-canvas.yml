@@ -31,5 +31,22 @@ jobs:
           npm install --prefix "$env:RUNNER_TEMP\browser" --ignore-scripts --no-audit --no-fund playwright-core@1.58.2
           if ($LASTEXITCODE) { exit 1 }
           $env:NODE_PATH = "$env:RUNNER_TEMP\browser\node_modules"
-          node .\test\canvas-check.cjs
-          exit $LASTEXITCODE
+          $zip = Join-Path $env:RUNNER_TEMP 'release.zip'
+          Invoke-WebRequest 'https://github.com/qshanx/product-image-annotation-windows/releases/download/v0.4.22/Product-Image-Annotation-Windows-x64.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '42e8aa4e937b7e06e6a5626e12dccaa76ee331b32addcdc5ce8182cc41927196') { throw 'Windows ZIP digest mismatch' }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\release"
+          $env:RELEASE_PATH = "$env:RUNNER_TEMP\release\Product-Image-Annotation-Windows-x64"
+          $env:ORIGINAL_PATH = $env:Path
+          $env:CHECK_PATH = '${{ matrix.path_mode }}'
+          $env:Path = "$env:RUNNER_TEMP\codex-plugin-verification;$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          if (Get-Command git.exe -ErrorAction SilentlyContinue) { throw 'Git already present' }
+          $before = [Environment]::GetEnvironmentVariable('Path','User')
+          & "$env:RELEASE_PATH\bin\node.exe" .\test\canvas-check.cjs
+          $testResult = $LASTEXITCODE
+          $after = [Environment]::GetEnvironmentVariable('Path','User')
+          if (!$after.StartsWith([string]$before) -or $after -notmatch 'ProductImageAnnotation') {throw 'Missing MinGit or user Path changed unexpectedly'}
+          $env:Path += ";$after"
+          if ((Get-Command git.exe).Source -notlike '*ProductImageAnnotation*') {throw 'MinGit was not persisted'}
+          git --version
+          Write-Output 'PASS persisted user MinGit'
+          exit $testResult
