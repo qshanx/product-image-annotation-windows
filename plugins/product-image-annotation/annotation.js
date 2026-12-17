@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const version = '0.4.20';
+  const version = '0.4.22';
   $('canvasVersion').textContent = 'v' + version;
   const embedded = window.parent !== window;
   const versionButton = $('canvasVersion');
@@ -10,7 +10,22 @@
   const newer = value => /^\d+\.\d+\.\d+$/.test(value) && value.localeCompare(version, 'en', { numeric: true }) > 0;
   let checking = false;
   let versionTimer;
-  async function checkLocalVersion() {
+  const retryUpdate = $('retryUpdate');
+  const setupUpdate = $('setupUpdate');
+  const setupResult = $('setupResult');
+  const setupText = $('setupText');
+  const updateMessages = {
+    checking: '正在检查更新，可以继续修图。',
+    current: '自动更新已开启，当前已是最新版。',
+    pending: '更新源已连接，版本有变化。请保存草稿后重新打开画布核对。',
+    offline: '自动更新已开启，本次检查未完成。请检查 GitHub 连接后重试。',
+    unavailable: '未能读取 Codex 更新设置。请稍后重试。',
+    local: '本地安装尚未开启自动更新。点击下方按钮，会向当前对话发送开启请求。',
+    disabled: '插件已停用。请先在 Codex 插件设置中启用。',
+    other: '当前使用其他更新源或分支，已保留原设置。',
+    unknown: '暂时无法确认安装来源，已保留原设置。',
+  };
+  async function checkLocalVersion(manual = false) {
     if (checking) return;
     clearTimeout(versionTimer);
     const info = $('versionInfo');
@@ -19,11 +34,16 @@
       return;
     }
     checking = true;
+    retryUpdate.disabled = true;
+    setupUpdate.hidden = true;
+    if (manual) info.textContent = updateMessages.checking;
     try {
-      const { running, cached, update } = (await callTool('product_image_local_versions', {}, 4500)).structuredContent;
+      const { running, cached, update } = (await callTool('check_product_image_update', {manual}, 4500)).structuredContent;
       const available = newer(running) || newer(cached);
       versionButton.toggleAttribute('data-update', available);
       versionButton.title = available ? '发现新版，查看切换方法' : '查看更新状态';
+      retryUpdate.hidden = update === 'checking' || available;
+      retryUpdate.textContent = ['current','local','pending'].includes(update) ? '检查更新' : '重试';
       if (newer(running)) {
         info.textContent = '服务已更新至 v' + running + '。确认草稿已保存后，在本对话重新打开画布。';
       } else if (newer(cached)) {
@@ -31,19 +51,39 @@
       } else if (running !== version) {
         info.textContent = '当前服务为 v' + running + '，与画布版本不一致。';
       } else {
-        info.textContent = ({
-          checking: '正在后台检查更新，可以继续修图。',
-          current: '已核对更新源，当前为最新版。',
-          pending: '更新源和运行版本不同，暂未确认新版已就绪。',
-          offline: '更新检查未完成，可继续使用当前版本。下次打开时会重试。',
-          local: '当前为本地安装，未启用 GitHub 自动更新。',
-        })[update] || '无法确认更新状态。';
-        if (update === 'checking') versionTimer = setTimeout(checkLocalVersion, 3000);
+        info.textContent = updateMessages[update] || updateMessages.unknown;
+        setupUpdate.hidden = update !== 'local';
+        if (update === 'checking') versionTimer = setTimeout(checkLocalVersion, 2500);
       }
+      if (setupUpdate.hidden) setupResult.hidden = setupText.hidden = true;
+      else if (setupUpdate.disabled) setupResult.hidden = false;
     } catch {
-      info.textContent = '暂时无法核对版本，稍后可重新点击版本号。';
-    } finally { checking = false; }
+      info.textContent = updateMessages.unavailable;
+      retryUpdate.hidden = false;
+      retryUpdate.textContent = '重试';
+    } finally { checking = false; retryUpdate.disabled = false; }
   }
+  retryUpdate.onclick = () => checkLocalVersion(true);
+  setupUpdate.onclick = async () => {
+    if (setupUpdate.disabled || setupUpdate.hidden) return;
+    setupUpdate.disabled = true;
+    const text = '请检查商品图标注的安装来源。仅在确认是此插件的本地安装后，按 https://github.com/qshanx/product-image-annotation-windows 的 README 接入官方自动更新。保留草稿、修图记录和其他插件，遇到不同来源先停止。核对来源、版本和启用状态并告诉我结果。';
+    setupResult.hidden = false;
+    setupResult.textContent = '正在向当前对话发送请求…';
+    try {
+      const response = await request('ui/message', {
+        role: 'user', content: [{ type: 'text', text }],
+        _meta: { 'openai/message': { target: 'active', send: true } },
+      });
+      if (response?.isError) throw Error();
+      setupResult.textContent = '已请求 Codex 处理。请在对话中核对结果，再点「检查更新」。';
+    } catch {
+      setupResult.textContent = '请先查看当前对话。若没有收到请求，复制下面的文字发给 Codex。';
+      setupText.value = text;
+      setupText.hidden = false;
+      setupText.select();
+    }
+  };
   versionPanel.addEventListener('toggle', event => {
     if (event.newState === 'open') void checkLocalVersion();
   });
@@ -80,6 +120,8 @@
   let photo;
   const maxReferences = 4;
   let references = [];
+  let previousRequests = [];
+  const recentPrompts = [];
   let pendingReferences = 0;
   let referenceQueue = Promise.resolve();
   let annotations = [];
@@ -167,7 +209,10 @@
     for (const button of tools) button.disabled = busy || (button.dataset.tool === 'erase' && annotations[selected]?.tool !== 'brush');
     $('moveBrush').disabled = $('doneNote').disabled = busy;
     $('addReference').disabled = busy || references.length >= maxReferences;
-    for (const card of $('referenceCard').children) card.disabled = busy;
+    for (const control of $('referenceCard').querySelectorAll('button,select')) control.disabled = busy;
+    const targetField = $('noteInput').hidden ? $('taskText') : $('noteText');
+    $('reusePrompt').hidden = !previousRequests.length || targetField.readOnly || !!targetField.value.trim();
+    $('reusePrompt').disabled = busy || composing;
   }
 
   function show(next) {
@@ -398,8 +443,21 @@
         return;
       }
     } else ++change;
+    if (record) rememberRequests(record);
     showEmptyCanvas();
   };
+
+  // Keep only explicit instructions from this conversation. A new photo always starts blank.
+  const sentJob = job => ['submitted', 'processing', 'complete'].includes(job.status);
+  function rememberRequests(job) {
+    if (!job || !sentJob(job)) return;
+    const entries = [{ name: '上次整图或共用要求', text: job.instruction?.trim() }];
+    job.annotations.forEach((item, index) => {
+      if (!isProtected(item)) entries.push({ name: '上次第 ' + (index + 1) + ' 处', text: item.text.trim() });
+    });
+    previousRequests = entries.filter((entry, i) => entry.text && entries.findIndex(other => other.text === entry.text) === i);
+    $('reusePrompt').title = previousRequests.length === 1 ? '仅填入文字：' + previousRequests[0].text : '选择上次的一条要求';
+  }
 
   function showEmptyCanvas() {
     slot = randomId();
@@ -427,7 +485,9 @@
   moreMenu.addEventListener('beforetoggle', event => {
     if (event.newState !== 'open') return;
     const button = $('moreButton').getBoundingClientRect();
-    moreMenu.style.top = button.bottom + 5 + 'px';
+    const upwards = button.bottom + 160 > innerHeight;
+    moreMenu.style.top = upwards ? 'auto' : button.bottom + 5 + 'px';
+    moreMenu.style.bottom = upwards ? innerHeight - button.top + 5 + 'px' : 'auto';
     moreMenu.style.right = Math.max(10, innerWidth - button.right) + 'px';
     moreMenu.style.left = 'auto';
     moreMenu.style.bottom = 'auto';
@@ -550,9 +610,40 @@
       image.draggable = false;
       const text = document.createElement('span');
       text.textContent = (index + 1) + ' ' + (ref.purpose || (editable ? '用途' : '参考'));
-      card.append(image, text);
       card.onclick = () => openReference(ref, index, editable);
-      return card;
+      card.append(image);
+      if (!editable) {
+        card.append(text);
+        return card;
+      }
+      card.dataset.number = index + 1;
+      const chip = document.createElement('div');
+      chip.className = 'ref-chip';
+      const usage = document.createElement('select');
+      usage.setAttribute('aria-label', '参考图 ' + (index + 1) + ' 的用途');
+      usage.add(new Option('用途', ''));
+      for (const choice of $('purposeChoices').children) usage.add(new Option(choice.textContent, choice.textContent));
+      const custom = new Option('自定义…');
+      if (ref.purpose && !Array.from(usage.options).some(o => o.value === ref.purpose)) {
+        usage.add(new Option(ref.purpose, ref.purpose));
+      }
+      usage.add(custom);
+      usage.value = ref.purpose || '';
+      usage.title = ref.purpose || '选择参考用途';
+      usage.onchange = () => {
+        if (busy || references[index] !== ref) return;
+        if (usage.selectedOptions[0] === custom) {
+          usage.value = ref.purpose || '';
+          return openReference(ref, index, true);
+        }
+        ref.purpose = usage.value;
+        usage.title = ref.purpose || '选择参考用途';
+        card.title = '参考图 ' + (index + 1) + ' · ' + (ref.purpose || ref.name);
+        card.setAttribute('aria-label', card.title);
+        changed();
+      };
+      chip.append(card, usage);
+      return chip;
     }));
   }
 
@@ -930,20 +1021,30 @@
     viewport.toggleAttribute('data-pan', holdingSpace || drawingTool === 'pan');
   }
 
-  // Keep one set of tool buttons when the sidebar collapses.
+  // Reuse the same controls across sizes, without covering the photo.
   const compactTools = matchMedia('(max-width: 539px)');
-  function fitTools() {
-    if (compactTools.matches) $('toolGroup').popover = 'auto';
-    else $('toolGroup').removeAttribute('popover');
+  const contextBar = document.createElement('div');
+  contextBar.id = 'contextBar';
+  $('composer').before(contextBar);
+  const editActions = $('moreButton').parentElement;
+  function dockTools() {
+    if (compactTools.matches) {
+      $('editTools').prepend($('toolGroup'));
+      $('peek').after(editActions);
+    } else {
+      $('editBoard').prepend($('toolGroup'));
+      $('editTools').prepend(editActions);
+    }
+    if (narrow.matches) contextBar.append($('hint'), $('canvasSize'));
+    else $('peek').after($('hint'), $('canvasSize'));
   }
-  compactTools.addEventListener('change', fitTools);
-  fitTools();
+  compactTools.addEventListener('change', dockTools);
+  narrow.addEventListener('change', dockTools);
+  dockTools();
 
   function selectTool(tool) {
     if ((tool === 'erase' || tool === 'moveBrush') && annotations[selected]?.tool !== 'brush') tool = 'brush';
     drawingTool = tool;
-    $('toolPicker').firstElementChild.textContent = tools.find(b => b.dataset.tool === tool)?.textContent || '移图';
-    if ($('toolGroup').matches(':popover-open')) $('toolGroup').hidePopover();
     viewport.toggleAttribute('data-protecting', tool === 'protect');
     viewport.toggleAttribute('data-erase', tool === 'erase');
     viewport.toggleAttribute('data-brush', tool === 'brush');
@@ -968,7 +1069,7 @@
     if (drawingTool === 'pan' && zoom === 1) hint = '先点 ＋ 放大，再按住拖动画布。';
     if (relevant && drawingTool === 'rectangle' && !wholeImage(item)) hint = '拖框移动 · 拉边缩放 · 旋转';
     $('hint').textContent = hint;
-    $('hint').toggleAttribute('data-default', hint === hints.rectangle);
+    $('hint').title = hint;
     $('sizeLabel').textContent = drawingTool === 'brush' ? '笔刷大小' : drawingTool === 'erase' ? '橡皮大小' : relevant ? '选中范围' : '范围';
     if ($('sizeField').hidden) return;
     $('size').value = relevant && drawingTool === 'arrow' ? clamp(Math.round(item.diameter * $('sheet').clientWidth), 6, 120) : drawingSizes[drawingTool];
@@ -1383,7 +1484,7 @@
     $('sharedSummary').textContent = '共用要求 · ' + $('taskText').value.trim();
     $('taskPanel').hidden = Boolean(item);
     $('taskLabel').textContent = annotations.length ? '共用要求（选填）' : '整图要求';
-    $('taskText').placeholder = annotations.length ? '例如，保持原来的颜色和材质' : '想怎么改？可以框选局部，也可以直接描述';
+    $('taskText').placeholder = annotations.length ? '所有修改处都要遵守的要求' : '写下整图要求，或按 / 选提示词';
     $('notePanel').hidden = $('noteInput').hidden = !item;
     $('sheet').toggleAttribute('data-protect', isProtected(item));
     $('toggleRole').hidden = item?.tool !== 'rectangle' || wholeImage(item);
@@ -1710,6 +1811,12 @@
     field.addEventListener('compositionend', () => { composing = false; controls(); });
     field.addEventListener('blur', () => { composing = false; controls(); });
     field.addEventListener('keydown', event => {
+      if (event.key === '/' && !field.value && !field.readOnly && !event.isComposing &&
+          !composing && event.keyCode !== 229 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        event.preventDefault();
+        $(field === $('followText') ? 'followPrompts' : 'prompts').click();
+        return;
+      }
       if (event.key !== 'Enter' || !event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       if (composing || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
@@ -2229,13 +2336,19 @@
     $('promptFeedback').toggleAttribute('data-error', error);
   }
 
-  function usePrompt(text) {
+  function usePrompt(text, key) {
     const field = fieldForPrompt;
     if (field.readOnly || field.disabled || !field.getClientRects().length) return;
     const original = field.value;
     const insert = original.trim() ? original.trimEnd() + '\n' + text : text;
     if (insert.length > field.maxLength) return promptFeedback('合并后超过 500 字，请先精简当前要求。', true);
-    picker.close();
+    if (key) {
+      const index = recentPrompts.indexOf(key);
+      if (index >= 0) recentPrompts.splice(index, 1);
+      recentPrompts.unshift(key);
+      recentPrompts.length = Math.min(recentPrompts.length, 6);
+    }
+    if (picker.open) picker.close();
     field.focus({preventScroll:true});
     field.value = insert;
     field.setSelectionRange(insert.length,insert.length);
@@ -2256,14 +2369,29 @@
   }
 
   let promptRequest = 0;
-  async function listPrompts() {
+  async function listPrompts(reusing = false) {
     const requestId = ++promptRequest;
     $('promptPicker').hidden = false;
     $('promptEditor').hidden = true;
-    $('promptHeading').textContent = '常用提示词';
+    $('promptHeading').textContent = reusing ? '沿用上次要求' : '常用提示词';
+    $('newPrompt').parentElement.hidden = reusing;
+    const search = $('promptSearch');
+    search.hidden = reusing;
+    search.value = '';
+    if (!reusing) search.focus({preventScroll:true});
     $('keepPrompt').hidden = !fieldForPrompt.value.trim();
     promptFeedback(fieldForPrompt.value.trim() ? '选择后追加到当前要求，原文保留。' : '');
     const render = items => {
+      const rank = item => {
+        const position = recentPrompts.indexOf(item.id || item.name);
+        return position < 0 ? Infinity : position;
+      };
+      if (!reusing) items.sort((a, b) => rank(a) - rank(b));
+      const filter = () => {
+        const query = search.value.trim().toLocaleLowerCase();
+        for (const row of $('promptList').children) row.hidden = !row.textContent.toLocaleLowerCase().includes(query);
+      };
+      search.oninput = filter;
       $('promptList').replaceChildren(...items.map(item => {
         const row = document.createElement('div');
         const use = document.createElement('button');
@@ -2274,7 +2402,7 @@
         detail.className = 'small';
         detail.textContent = use.title = item.text;
         use.append(title,detail);
-        use.onclick = () => usePrompt(item.text);
+        use.onclick = () => usePrompt(item.text, reusing ? null : use.dataset.use);
         row.append(use);
         if (item.id) {
           const edit = document.createElement('button');
@@ -2285,8 +2413,10 @@
         }
         return row;
       }));
+      filter();
     };
     $('promptList').replaceChildren();
+    if (reusing) return render(previousRequests);
     $('newPrompt').disabled = $('keepPrompt').disabled = !embedded || !connected;
     if (!embedded || !connected) return render(presets);
     try {
@@ -2323,9 +2453,24 @@
     picker.showModal();
     void listPrompts();
   };
+  $('promptSearch').onkeydown = event => {
+    if (event.isComposing || event.keyCode === 229 || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    const first = $('promptList').querySelector(':scope > div:not([hidden]) button[data-use]');
+    if (!first || !['Enter','ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    if (event.key === 'Enter') first.click();
+    else first.focus();
+  };
+  $('reusePrompt').onclick = () => {
+    fieldForPrompt = $('noteInput').hidden ? $('taskText') : $('noteText');
+    if (busy || composing || fieldForPrompt.readOnly || fieldForPrompt.value.trim() || !previousRequests.length) return;
+    if (previousRequests.length === 1) return usePrompt(previousRequests[0].text);
+    picker.showModal();
+    void listPrompts(true);
+  };
   $('newPrompt').onclick = () => editPrompt();
   $('keepPrompt').onclick = () => editPrompt(null, fieldForPrompt.value);
-  $('backPrompts').onclick = listPrompts;
+  $('backPrompts').onclick = () => listPrompts();
   $('promptEditor').onsubmit = event => { event.preventDefault(); void changePrompt(editingPrompt ? 'update' : 'create'); };
   $('deletePrompt').onclick = () => {
     if ($('deletePrompt').textContent === '确认删除') void changePrompt('remove');
@@ -2444,7 +2589,16 @@
       if (view !== 'empty' || change) { void flushDraft(); return; }
       if (hostId) await showRecord(hostId);
       else {
-        if (await restoreDraft() || change) return;
+        if (await restoreDraft() || change) {
+          if (view === 'editor') {
+            void getJob().then(({ jobs }) => {
+              if (view !== 'editor' || previousRequests.length) return;
+              rememberRequests(jobs.find(sentJob));
+              controls();
+            }).catch(() => {}); // Suggestions are optional, even while offline.
+          }
+          return;
+        }
         const { jobs } = await getJob();
         if (!change && view === 'empty' && jobs[0]) await showRecord(jobs[0].id);
       }

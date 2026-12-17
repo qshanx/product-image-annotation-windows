@@ -14,7 +14,8 @@ const expected = 'https://github.com/qshanx/product-image-annotation-' + (window
 const home = process.env.CODEX_HOME || path.join(homedir(), '.codex');
 const cache = path.join(home, 'plugins', 'cache', market, name);
 const folder = path.dirname(fileURLToPath(import.meta.url));
-let status = 'local';
+let status = 'unknown';
+let connected = false;
 let nextCheck = 0;
 
 async function codexPath() {
@@ -63,10 +64,14 @@ async function refresh(version) {
   };
   const listing = await cli('list', '--marketplace', market);
   const plugin = listing.installed.find(entry => entry.pluginId === name + '@' + market);
-  const source = plugin?.marketplaceSource;
-  if (!plugin?.enabled || !plugin.installed || source?.sourceType !== 'git' ||
-      source.source.replace(/\/$/, '').replace(/\.git$/, '') !== expected ||
-      (source.ref && source.ref !== 'main')) return 'local';
+  if (!plugin || !plugin.installed) return 'unknown';
+  if (!plugin.enabled) return 'disabled';
+  const source = plugin.marketplaceSource;
+  if (source?.sourceType === 'local' && source.source) return 'local';
+  if (source?.sourceType !== 'git' || typeof source.source !== 'string') return 'unknown';
+  const url = source.source.replace(/\/$/, '').replace(/\.git$/, '');
+  if (url !== expected || (source.ref && source.ref !== 'main')) return 'other';
+  connected = true;
   if (plugin.version !== version) return 'pending';
   const result = await cli('marketplace', 'upgrade', market);
   if (result.errors?.length || !result.selectedMarketplaces?.includes(market)) {
@@ -79,11 +84,15 @@ async function refresh(version) {
   return manifest.version === version ? 'current' : 'pending';
 }
 
-export function checkForUpdate(version) {
-  if (status === 'checking' || Date.now() < nextCheck || folder !== path.join(cache, version)) return;
+export function checkForUpdate(version, manual = false) {
+  if (status === 'checking' || (!manual && Date.now() < nextCheck)) return;
+  if (path.relative(path.join(cache, version), folder) !== '') return;
   status = 'checking';
-  void refresh(version).then(value => { status = value; }, () => { status = 'offline'; }).finally(() => {
-    nextCheck = Date.now() + (status === 'offline' ? 5 : 60) * 60000;
+  connected = false;
+  void refresh(version).then(value => { status = value; }, () => {
+    status = connected ? 'offline' : 'unavailable';
+  }).finally(() => {
+    nextCheck = Date.now() + (status === 'current' || status === 'pending' ? 60 : 5) * 60000;
   });
 }
 

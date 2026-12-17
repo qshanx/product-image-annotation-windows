@@ -54,6 +54,12 @@ async function localVersions() {
 
 const tools = [
   {
+    name: 'check_product_image_update',
+    description: '仅核对商品图标注自身来源，已连接官方仓库时通过 Codex 刷新市场。',
+    inputSchema: input({ manual: { type: 'boolean' } }),
+    _meta: appOnly,
+  },
+  {
     name: 'product_image_local_versions',
     description: '只读核对当前服务和本机同一插件缓存中的版本号。',
     inputSchema: input({}), annotations: readOnly, _meta: appOnly,
@@ -727,6 +733,9 @@ async function respond({ method, params = {} }) {
       const args = params.arguments ?? {};
       const thread = threadId(params._meta);
       switch (params.name) {
+        case 'check_product_image_update':
+          checkForUpdate(version, args.manual === true);
+          return success('检查更新', await localVersions());
         case 'product_image_local_versions':
           return success('本机版本', await localVersions());
         case 'product_image_prompts':
