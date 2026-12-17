@@ -11,7 +11,12 @@ const market = 'product-image-preview';
 const name = 'product-image-annotation';
 const windows = process.platform === 'win32';
 const expected = 'https://github.com/qshanx/product-image-annotation-' + (windows ? 'windows' : 'mac');
-const home = process.env.CODEX_HOME || path.join(homedir(), '.codex');
+// App Server may omit CODEX_HOME from a plugin process. Verify the host's
+// plugin-data layout and, below, its matching versioned cache before using it.
+const dataParent = path.dirname(process.env.PRODUCT_IMAGE_DATA || '');
+const dataHome = path.resolve(dataParent, '../../..');
+const fromHost = path.relative(path.join(dataHome, 'plugins', 'data', 'agent-plugins'), dataParent) === '';
+const home = process.env.CODEX_HOME || (fromHost ? dataHome : path.join(homedir(), '.codex'));
 const cache = path.join(home, 'plugins', 'cache', market, name);
 const folder = path.dirname(fileURLToPath(import.meta.url));
 let status = 'unknown';
@@ -71,6 +76,13 @@ async function refresh(version) {
   if (source?.sourceType !== 'git' || typeof source.source !== 'string') return 'unknown';
   const url = source.source.replace(/\/$/, '').replace(/\.git$/, '');
   if (url !== expected || (source.ref && source.ref !== 'main')) return 'other';
+  // Some CLI versions omit the ref even for an explicitly pinned branch.
+  const sourcePath = plugin.source?.path;
+  if (!sourcePath || !path.isAbsolute(sourcePath) || path.basename(sourcePath) !== name ||
+      path.basename(path.dirname(sourcePath)) !== 'plugins') return 'unknown';
+  const head = await readFile(path.resolve(sourcePath, '../../.git/HEAD'), 'utf8').catch(() => '');
+  if (!head.trim()) return 'unknown';
+  if (head.trim() !== 'ref: refs/heads/main') return 'other';
   connected = true;
   if (plugin.version !== version) return 'pending';
   const result = await cli('marketplace', 'upgrade', market);
