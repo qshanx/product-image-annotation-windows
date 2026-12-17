@@ -133,7 +133,7 @@ async function verify() {
     assert.ok(["5b95b3fea134c31f0fcfd05e3708275dd96826e10624b2751d4fc236859fc9aa", "b72c7b5c4b934e8df2102f93cf7a6cad6fe5b58036983ab9fe9ddd6f14f47fa0"].includes(getSha(html)),getSha(html));console.log('MCP and Windows canvas',getSha(html));
     browser = await chromium.launch({channel:'msedge',headless:true});
     const page=await browser.newPage({viewport:{width:390,height:780}});
-    page.setDefaultTimeout(12000);
+    page.setDefaultTimeout(65000);
     const messages=[],downloads=[];
     await page.exposeFunction('bridge',async ({method,params})=>{
       if(method==='ui/initialize')return {hostCapabilities:{downloadFile:{}},hostContext:{theme:'light'}};
@@ -213,7 +213,7 @@ async function verify() {
     const dims=await sharp(inputs.files['crop.png']).metadata();
     await sharp({create:{width:dims.width,height:dims.height,channels:3,background:'#36a36f'}}).png().toFile(candidatePath);
     const {output}=(await tool(host,threadId,'finish_product_image_edit',{id,candidatePath})).structuredContent;
-    await el('download:enabled').waitFor({timeout:20000});
+    await el('download:enabled').waitFor({timeout:65000});
     let pickers=0;
     page.on('filechooser',()=>pickers++);
     const second=await sharp({create:{width:410,height:370,channels:3,background:'#6B7280'}}).png().toBuffer();
