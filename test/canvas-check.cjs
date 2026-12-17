@@ -124,7 +124,7 @@ async function verify() {
     assert.equal(listing.marketplaceSource.sourceType,official?'git':'local');
     console.log('Installed source:',listing.marketplaceSource.sourceType);
     if(official)assert.equal(listing.marketplaceSource.source,remote);
-    const before=(await tool(host,threadId,'product_image_local_versions')).structuredContent;
+    if(official){const head=await fs.readFile(path.resolve(listing.source.path,'../../.git/HEAD'),'utf8');console.log('Checked out',head.trim());} const before=(await tool(host,threadId,'product_image_local_versions')).structuredContent;
     console.log('Before direct restore',before);
     assert.notEqual(before.update,'local');
 
@@ -159,7 +159,7 @@ async function verify() {
     await el('canvasVersion').click();
     const info=el('versionInfo');
     const checkInfo=async()=>{
-      await info.filter({hasText:official?'当前已是最新版':'本地安装尚未开启'}).waitFor({timeout:120000});
+      await sleep(3200); console.log('Before wait',await info.textContent(),(await tool(host,threadId,'product_image_local_versions')).structuredContent);await info.filter({hasText:official?'当前已是最新版':'本地安装尚未开启'}).waitFor({timeout:65000});
       const state=(await tool(host,threadId,'product_image_local_versions')).structuredContent;
       console.log('Recovered canvas',state,await info.textContent());
       assert.equal(state.update,official?'current':'local');
