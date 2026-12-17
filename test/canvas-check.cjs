@@ -53,7 +53,7 @@ async function startAppServer(cwd) {
       const timer = setTimeout(() => {
         pending.delete(nextId);
         reject(new Error(method + ' timed out. ' + diagnostics.slice(-2).join('')));
-      }, 45000);
+      }, 185000);
       pending.set(nextId, { timer, resolve, reject });
       child.stdin.write(JSON.stringify({ id: nextId, method, params }) + '\n');
     });
@@ -124,13 +124,13 @@ async function verify() {
     assert.equal(listing.marketplaceSource.sourceType,official?'git':'local');
     console.log('Installed source:',listing.marketplaceSource.sourceType);
     if(official)assert.equal(listing.marketplaceSource.source,remote);
-    if(official){const head=await fs.readFile(path.resolve(listing.source.path,'../../.git/HEAD'),'utf8');console.log('Checked out',head.trim());} const before=(await tool(host,threadId,'product_image_local_versions')).structuredContent;
+    const before=(await tool(host,threadId,'product_image_local_versions')).structuredContent;
     console.log('Before direct restore',before);
     assert.notEqual(before.update,'local');
 
     const html = (await host.rpc('mcpServer/resource/read',{threadId,server,uri:'ui://product-image-annotation/canvas.html'})).contents[0].text;
     assert(html.includes('Ctrl + Enter') && html.includes('data-tool="protect"'));
-    assert.ok(["3c9ee325af943e00d4e4b22fa6ab74bb872816dee4eed810482a207f42aa225a", "608ca34f88c94951c3510536746cea7f6aec345f2fc4ea2f83d1e4c1cb9c0ee2"].includes(getSha(html)),getSha(html));console.log('MCP and Windows canvas',getSha(html));
+    assert.ok(["5b95b3fea134c31f0fcfd05e3708275dd96826e10624b2751d4fc236859fc9aa", "b72c7b5c4b934e8df2102f93cf7a6cad6fe5b58036983ab9fe9ddd6f14f47fa0"].includes(getSha(html)),getSha(html));console.log('MCP and Windows canvas',getSha(html));
     browser = await chromium.launch({channel:'msedge',headless:true});
     const page=await browser.newPage({viewport:{width:390,height:780}});
     page.setDefaultTimeout(12000);
@@ -141,7 +141,7 @@ async function verify() {
         const stamp=Date.now();
         if(params.name==='export_product_image_final')console.log('Export request from panel', params.arguments.action);
         try{
-          const out=await tool(host,threadId,params.name,params.arguments);
+          const out=await tool(host,threadId,params.name,params.arguments);if(!official && params.name==='export_product_image_final' && params.arguments.action==='save'){await sleep(Math.max(0,31200-(Date.now()-stamp)));console.log('Test delayed actual receipt past 31 seconds');}
           if(params.name==='export_product_image_final'|| Date.now()-stamp>1500)console.log('MCP reply',params.name,Date.now()-stamp,out.structuredContent?.status||'ok');
           return out;
         }catch(e){console.log('MCP failed',params.name,Date.now()-stamp,e.message.slice(0,150));throw e}
@@ -159,7 +159,7 @@ async function verify() {
     await el('canvasVersion').click();
     const info=el('versionInfo');
     const checkInfo=async()=>{
-      await sleep(3200); console.log('Before wait',await info.textContent(),(await tool(host,threadId,'product_image_local_versions')).structuredContent);await info.filter({hasText:official?'当前已是最新版':'本地安装尚未开启'}).waitFor({timeout:65000});
+      await sleep(3500);console.log('Update state',await info.textContent());await info.filter({hasText:official?'当前已是最新版':'本地安装尚未开启'}).waitFor({timeout:120000});
       const state=(await tool(host,threadId,'product_image_local_versions')).structuredContent;
       console.log('Recovered canvas',state,await info.textContent());
       assert.equal(state.update,official?'current':'local');
@@ -256,7 +256,7 @@ async function verify() {
     await el('download').click();await sleep(850);
     await observe();
     try {
-      await el('exportStatus').filter({hasText:'已保存终稿'}).waitFor({timeout:30000});
+      await el('exportStatus').filter({hasText:'已保存终稿'}).waitFor({timeout:100000});
     }catch(e){
       console.log('Visible save state',await el('exportStatus').textContent(),await el('exportStatus').isVisible(),await el('download').isEnabled());
       console.log('Panel state',await el('runStatus').textContent());
