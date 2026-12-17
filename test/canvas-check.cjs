@@ -201,14 +201,19 @@ async function verify() {
     await page.keyboard.press('Control+v');
     await el('canvas').waitFor();
     await el('saveStatus').filter({hasText:'已存草稿'}).waitFor();await sleep(650);
-    const next=(await tool(host,threadId,'product_image_draft',{action:'read'})).structuredContent;
+    const drafts=(await tool(host,threadId,'product_image_draft',{action:'list'})).structuredContent.drafts;
+    assert.equal(drafts.length,1);assert.ok(drafts[0].slot);
+    const next=(await tool(host,threadId,'product_image_draft',{action:'read',slot:drafts[0].slot})).structuredContent;
+    assert.equal(next.slot,drafts[0].slot);
+    const latest=(await tool(host,threadId,'product_image_draft',{action:'read',slot:'latest'})).structuredContent;
+    assert.deepEqual(latest,next);
     assert.equal(pickers,0);assert.equal(next.state.photo.width,410);assert.equal(next.state.photo.height,370);
     assert.equal(next.state.annotations.length,0);assert.equal(next.state.references?.length||0,0);
     assert.equal(next.state.instruction,'');assert.equal(await el('taskText').inputValue(),'');
     assert.equal(messages.length,1);
     console.log('PASS newImage then Ctrl+V with no extra click, no file chooser, new image, no leaked state');
     await el('historyButton').click();
-    await el('historyList button').first().click();
+    await el('historyList button').filter({hasText:'改为绿色，保留框外'}).click();
     await el('download:enabled').waitFor();assert.equal(await el('runId').textContent(),id);
     const start=Date.now(), src=await fs.readFile(output);
     const psCount=()=> (spawnSync('tasklist.exe',['/FI','IMAGENAME eq powershell.exe','/FO','CSV','/NH'],{encoding:'utf8',timeout:3000}).stdout||'').split(/\r?\n/).filter(l=>/^"powershell.exe"/i.test(l)).length;
@@ -252,7 +257,7 @@ async function verify() {
     console.log('PASS two saved PNGs, no overwrite, same bytes');
     const raw=await sharp(final).removeAlpha().raw().toBuffer();assert.equal(raw[0],21);assert.equal(raw[(512*256+256)*3+1],163);
     await show();await el('historyButton:enabled').waitFor();await sleep(1000);
-    if(!await el('download').isVisible()){await el('historyButton').click();await el('historyList button').first().click()}
+    if(!await el('download').isVisible()){await el('historyButton').click();await el('historyList button').filter({hasText:'改为绿色，保留框外'}).click()}
     await el('download:enabled').waitFor();assert.equal(await el('runId').textContent(),id);assert.equal(messages.length,1);
     console.log('PASS Windows x64, Codex App Server, Edge 390px, draft restore, IME guard, Ctrl+Enter once, synthetic local edit, identical download and reopen', getSha(final));
   } finally {await browser?.close();await host.close()}
