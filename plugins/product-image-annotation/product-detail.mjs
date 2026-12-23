@@ -32,7 +32,7 @@ export function inspectParts(parts, keepProduct, job, scene) {
   // explicit preservation request but must not override a request to edit.
   const [preset,...notes]=(job.saved.instruction??'').trim().split('\n');
   const preserve=notes.join('').replace(/[，。、,.！!\s]/gu,'');
-  const enabled=Boolean(scene && keepProduct===true && list.every(p=>p.intent==='保留') &&
+  const enabled=Boolean(scene && job.saved.mode!=='scene-local' && keepProduct===true && list.every(p=>p.intent==='保留') &&
     /^智能场景｜(自动匹配|办公桌面|户外露营|城市通勤|居家日常)$/u.test(preset) &&
     /^(?:只换(?:背景|环境|场景))?(?:(?:商品|主体|产品|实物|其他|其余)(?:保持原样|不动|不变|保持不变))?$/u.test(preserve) &&
     !job.annotations.some(a=>a.text.trim()) && !job.references.length);

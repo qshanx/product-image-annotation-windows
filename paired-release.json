@@ -1,0 +1,19 @@
+{
+  "version": "0.4.38",
+  "files": {
+    "annotation.js": "bf9e81158bcd4ce7f4e70c6d7966052a5a9c50c153b69f5dd1b0a72a8a3bc199",
+    "auto-update.mjs": "5422866ef38e0940a019fbac0a275ac991800abe7c28d1facbf15fc195402b6c",
+    "backend.mjs": "9ed9d5dfea65ad68aac5b6c4756e394d86109c6f2cc0d9876d624a890322656a",
+    "export.mjs": "e6d94865156d059a32aec655f6dbcae01ec84366f7b88f9b008cc10230701da9",
+    "local-edit.mjs": "efec3d31b4cd8aa60cae82ffa46ed1f22106d0ef574b9141c4a336ff2295aec4",
+    "mcp.json": "96d27fb3f93d75d4176557902f30165c4c008c084345aaef14829e47a80563be",
+    "plugin.json": "a3ec57f2231804a9a34481c77a683ea04d28b384f1716f1b4a465d4de3246183",
+    "product-detail.mjs": "2fd37633912a26c768f1f1cf5a57deabf50fbc55458f6f09f1d29a01b3ed87ae",
+    "prompts.mjs": "2d9e7002c1b8b69d89ed7ff3884dc4a64cba5467661410c345d8e4f4b3ab68e6",
+    "skills/product-image-workbench/SKILL.md": "3a3961992dc8a95c4113ad09493b5a4897ae7c2a3ca10494b692f2817e339d00",
+    "skills/product-logo-replace/SKILL.md": "a198b9f2fbac726ab429071a999f92016ed3b8d30bbdc6db99e7c6ee8ff66505",
+    "skills/product-logo-replace/references/replace-logo.md": "133546876201e657988d0fda1c74511453fc5d363a0da8e8e9d8b5358141ffc5",
+    "vector.mjs": "60f020c8a816463e41b5e29da1d0699621790a83022edf1ec2009f90d0dc963b",
+    "画布预览.html": "d936cba6cf97bb8af4220d8b02153ce1b389f1f75c35794d2606754e56b922e9"
+  }
+}

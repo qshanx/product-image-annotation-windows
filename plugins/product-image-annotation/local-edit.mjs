@@ -22,6 +22,10 @@ export function readAnnotations(value, instruction = '') {
     (item.strokes !== undefined && (item.tool !== 'brush' || !Array.isArray(item.strokes) ||
       item.strokes.some(stroke => !stroke || typeof stroke.erase !== 'boolean' ||
         !unit(stroke.diameter) || !stroke.diameter || !validLine(stroke.points)))) ||
+    (item.scanHeight !== undefined && (!Number.isInteger(item.scanHeight) || item.scanHeight<8 || item.scanHeight>512)) ||
+    (item.scanRows !== undefined && (item.tool!=='brush' || !Number.isInteger(item.scanRows) ||
+      item.scanRows<1 || item.scanRows>1+(item.strokes?.length??0) || item.points.length!==2 ||
+      item.strokes?.slice(0,item.scanRows-1).some(line=>line.points.length!==2 || line.erase))) ||
     (item.tool === 'point' && item.points.length !== 1) ||
     (['rectangle', 'arrow'].includes(item.tool) && item.points.length !== 2) ||
     (item.angle !== undefined && (item.tool !== 'rectangle' || !Number.isInteger(item.angle) || Math.abs(item.angle) > 180)) ||
@@ -76,7 +80,7 @@ function excludeProtected(alpha, width, height, items) {
   }
 }
 
-export async function prepareLocalEdit(reference, mask, items = []) {
+export async function prepareLocalEdit(reference, mask, items = [], mode) {
   let original, maskRaster;
   try {
     [original, maskRaster] = await Promise.all([
@@ -88,8 +92,11 @@ export async function prepareLocalEdit(reference, mask, items = []) {
   }
   const { width, height } = original.info;
   const protectedArea = items.some(item => item.role === 'protect');
-  if (protectedArea && (!mask || items.every(item => item.role === 'protect'))) throw new Error('请先框选需要修改的区域，保护框不会发起整图修改。');
-  if (!mask) return { original, crop: { left: 0, top: 0, width, height }, whole: true };
+  const joint = mode === 'scene-local';
+  const protectOnly = protectedArea && items.every(item => item.role === 'protect');
+  if (protectedArea && (!mask || (!joint && protectOnly))) throw new Error('请先框选需要修改的区域，保护框不会发起整图修改。');
+  const full = { original, crop: { left: 0, top: 0, width, height }, whole: true };
+  if (!mask) return full;
   if (width !== maskRaster.info.width || height !== maskRaster.info.height) {
     throw new Error('选区和图片尺寸不一致，请重新框选。');
   }
@@ -97,6 +104,20 @@ export async function prepareLocalEdit(reference, mask, items = []) {
   const alpha = Buffer.alloc(width * height);
   const stride = maskRaster.info.channels;
   for (let i = 0; i < alpha.length; i++) alpha[i] = maskRaster.data[i * stride + stride - 1];
+  if (joint) {
+    // Annotations locate the requested edits. Only explicit protection limits the scene.
+    if (protectedArea) {
+      full.unlocked = Buffer.alloc(width * height, 255);
+      excludeProtected(full.unlocked, width, height, items);
+      if (!full.unlocked.includes(255)) throw Error('保护范围已覆盖整图，请缩小保护框。');
+      for (let i = 0; i < alpha.length; i++) if (!full.unlocked[i]) alpha[i] = 0;
+    }
+    if (!protectOnly) {
+      if (!alpha.some(value => value)) throw Error('修改范围为空或已全部被保护，请调整选区。');
+      full.annotationAlpha = alpha;
+    }
+    return full;
+  }
   if (protectedArea) excludeProtected(alpha, width, height, items);
   const bounds = { left: width, top: height, right: -1, bottom: -1 };
   for (let y = 0; y < height; y++) {
@@ -110,7 +131,7 @@ export async function prepareLocalEdit(reference, mask, items = []) {
     }
   }
   if (bounds.right === -1) throw new Error(protectedArea ? '修改范围已全部被保护，请调整选框。' : '请先在图上标出要修改的地方。');
-  return { original, alpha, crop: cropAround(bounds, width, height) };
+  return { original, alpha, crop: cropAround(bounds, width, height), smart: items.some(item => item.scanRows) };
 }
 
 function arrowPath(points, width, height, { left, top }, radius) {
@@ -292,7 +313,8 @@ function detailGrid(data, width, height, crop) {
 
 // Anchor the first checks inside the effective selection. Reserve an edge
 // check for single edits and keep the original contrast checks as context.
-function editAnchors({original, crop, alpha}, items) {
+function editAnchors({original, crop, alpha, annotationAlpha}, items) {
+  alpha ??= annotationAlpha;
   if (!alpha) return [];
   const {width,height}=original.info;
   const cells=new Map();
@@ -368,6 +390,15 @@ export async function assessResult(image, edit, items, details = []) {
   const resized = width !== sourceWidth || height !== sourceHeight;
   if (raw.info.channels !== 4 || (resized && (!edit.whole || edit.alpha || items.some(item=>item.role==='protect'))))
     throw Error('质检发现终稿尺寸异常，请核对本单。');
+  if(edit.alpha && items.length===1 && items[0].scanRows && !items[0].strokes?.some(s=>s.erase)){
+    let before=0,prev=0;
+    for(let y=0;y<height;y++){
+      let filled=0;
+      for(let x=0;x<width;x++) if(edit.alpha[y*width+x])filled++;
+      if(!prev && Math.min(before,filled)>5) throw Error('智能选区出现断行，请重新选择主体。');
+      before=prev;prev=filled;
+    }
+  }
   const locked=items.some(item=>item.role==='protect')?Buffer.alloc(width*height,255):null;
   if(locked) excludeProtected(locked,width,height,items);
   // When a whole-image result has a different size, compare on its grid.
@@ -418,14 +449,28 @@ function hasColorChange(base, pixels, alpha, crop, width) {
   return changed >= 8 && changed >= selected / 10;
 }
 
-export async function applyLocalEdit(candidate, { original, alpha, crop, whole, isolateColor }, printBase) {
+export async function applyLocalEdit(candidate, { original, alpha, crop, whole, unlocked, squareOutput, smart, isolateColor }, printBase) {
   const image = decode(candidate).autoOrient().toColourspace('srgb').ensureAlpha();
   const { width, height } = original.info;
   const dimensions = await image.metadata();
   const candidateSize = dimensions.autoOrient ?? dimensions;
+  if (whole && squareOutput) {
+    if (candidateSize.width !== candidateSize.height) throw Error('分色单品需要正方形成图，请保持白底和一致留白。');
+    return image.png().toBuffer();
+  }
   const aspect = (candidateSize.width * crop.height) / (candidateSize.height * crop.width);
   if (aspect < 0.82 || aspect > 1.22) {
     throw new Error('候选图比例与选区不匹配，无法对齐。请调整选区后重试。');
+  }
+  if (unlocked) {
+    if (Math.abs(aspect - 1) > .01) throw Error('场景图与原图比例不同，无法精确保留保护区。');
+    const pixels = await image.resize(width, height, { fit: 'fill' }).raw().toBuffer();
+    for (let i = 0; i < unlocked.length; i++) {
+      if (unlocked[i]) continue;
+      const k = 4 * i;
+      for (let c = k; c < k + 4; c++) pixels[c] = original.data[c];
+    }
+    return sharp(pixels, { raw: { width, height, channels: 4 } }).png().toBuffer();
   }
   if (whole) return image.png().toBuffer();
   const pixels = await image.resize(crop.width, crop.height, { fit: 'fill' }).raw().toBuffer();
@@ -440,7 +485,7 @@ export async function applyLocalEdit(candidate, { original, alpha, crop, whole, 
       const localIndex = y * crop.width + x;
       const distance = distances[localIndex];
       if (!distance) continue;
-      const depth = distance <= blendRadius ? Math.min(
+      const depth = !smart && distance <= blendRadius ? Math.min(
         featherDepth(alpha, index, 1, x + crop.left, width),
         featherDepth(alpha, index, width, y + crop.top, height),
       ) : blendRadius + 1;
