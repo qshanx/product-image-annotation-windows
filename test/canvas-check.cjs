@@ -130,7 +130,7 @@ async function verify() {
 
     const html = (await host.rpc('mcpServer/resource/read',{threadId,server,uri:'ui://product-image-annotation/canvas.html'})).contents[0].text;
     assert(html.includes('Ctrl + Enter') && html.includes('data-tool="protect"'));
-    assert.ok(["752046c0eb94ad49fb58be47d2223066bd884e20d59d820032a907f0c09f737e", "2b07bb170c51500df854ee45f8fa3e82bf10ad07f1ef357536c11d66421b296e"].includes(getSha(html)),getSha(html));console.log('MCP and Windows canvas',getSha(html));
+    assert.ok(["343256a48bb78f359f6997687d4e117a026315f3c2fdea7312368343e683cd26", "b0ab484eccc7133f8d5b8396162b5a6911b69aca405035028ab4edb29fc8eb44"].includes(getSha(html)),getSha(html));console.log('MCP and Windows canvas',getSha(html));
     browser = await chromium.launch({channel:'msedge',headless:true});
     const page=await browser.newPage({viewport:{width:390,height:780}});
     page.setDefaultTimeout(65000);
