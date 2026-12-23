@@ -84,6 +84,7 @@ export async function protectScene(original, image, approved) {
   const dst=result.data;
   const diff=(a,b,i,j)=>Math.max(Math.abs(a[i]-b[j]),Math.abs(a[i+1]-b[j+1]),Math.abs(a[i+2]-b[j+2]));
   const pad=Math.max(3,Math.round(Math.min(w,h)*.004));
+  const studioWhite=232;
   const depth=new Uint8Array(n);
   let count=0,border=0,blank=0;
   for (let i=0;i<n;i++) {
@@ -92,7 +93,7 @@ export async function protectScene(original, image, approved) {
     const white=Math.min(src[k],src[k+1],src[k+2]);
     if (i<w*pad||i>=n-w*pad||i%w<pad||i%w>=w-pad) {
       border++;
-      if(white>=232) blank++;
+      if(white>=studioWhite) blank++;
     } else if (white<176) { depth[i]=255;count++; }
   }
   if (blank<border*.98 || count<n*.045 || count>n*.79) return skip('背景复杂或主体轮廓不清');
@@ -107,7 +108,7 @@ export async function protectScene(original, image, approved) {
     queue[0]=i;depth[i]=1;
     for (let q=0;q<count && !outside;q++) {
       const j=queue[q], k=4*j;
-      if (Math.min(src[k],src[k+1],src[k+2])<236) opaque++;
+      if (Math.min(src[k],src[k+1],src[k+2])<studioWhite) opaque++;
       if (Math.min(dst[k],dst[k+1],dst[k+2])>=160) lit++;
       for (const m of [j-1,j+1,j-w,j+w]) {
         if (depth[m]===255) continue;
