@@ -1,0 +1,370 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { spawn, spawnSync } = require('node:child_process');
+const { createHash, randomUUID } = require('node:crypto');
+const fs = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { createInterface } = require('node:readline');
+const { setTimeout: sleep } = require('node:timers/promises');
+const { migrate } = require('../install/migrate.cjs');
+
+const catalog = 'product-image-preview';
+const plugin = 'product-image-annotation';
+const pluginId = plugin + '@' + catalog;
+const server = 'product_image_annotation';
+const remote = 'https://github.com/qshanx/product-image-annotation-windows.git';
+const project = path.resolve(__dirname, '..');
+const currentVersion = require('../plugins/product-image-annotation/plugin.json').version;
+const expected = process.env.EXPECTED_VERSION;
+const sharp = require('../plugins/product-image-annotation/node_modules/sharp');
+
+function exec(command, args, opts = {}) {
+  const result = spawnSync(command, args, { encoding: 'utf8', timeout: 120000, ...opts });
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  return result.stdout.trim();
+}
+const codex = (...args) => exec('codex.exe', args);
+const revision = () => exec('git', ['ls-remote', '--exit-code', remote, 'refs/heads/main']).split(/\s/)[0];
+const getSha = bytes => createHash('sha256').update(bytes).digest('hex');
+
+async function startAppServer(cwd) {
+  const child = spawn('codex.exe', ['app-server'], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  const diagnostics = [];
+  const pending = new Map();
+  const closed = new Promise(resolve => child.once('close', resolve));
+  let id = 0;
+  child.stderr.on('data', chunk => diagnostics.push(chunk.toString()));
+  const lines = createInterface({ input: child.stdout });
+  lines.on('line', line => {
+    const event = JSON.parse(line);
+    const entry = pending.get(event.id);
+    if (!entry) return;
+    pending.delete(event.id);
+    clearTimeout(entry.timer);
+    if (event.error) entry.reject(new Error(event.error.message));
+    else entry.resolve(event.result);
+  });
+  function rpc(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const nextId = ++id;
+      const timer = setTimeout(() => {
+        pending.delete(nextId);
+        reject(new Error(method + ' timed out. ' + diagnostics.slice(-2).join('')));
+      }, 185000);
+      pending.set(nextId, { timer, resolve, reject });
+      child.stdin.write(JSON.stringify({ id: nextId, method, params }) + '\n');
+    });
+  }
+  async function close() {
+    child.stdin.end();
+    await Promise.race([closed, sleep(3500)]);
+    if (child.exitCode === null) child.kill();
+    await closed;
+    lines.close();
+  }
+  try {
+    await rpc('initialize', { clientInfo: { name: 'windows-plugin-upgrade-test', version: '1' }, capabilities: { experimentalApi: true } });
+    child.stdin.write('{"method":"initialized"}\n');
+    return { rpc, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+async function tool(host, threadId, name, args = {}) {
+  const result = await host.rpc('mcpServer/tool/call', { threadId, server, tool: name, arguments: args });
+  assert.ok(!result.isError, result.content[0]?.text);
+  return result;
+}
+
+async function checkVersion(host, threadId, version) {
+  const status = (await host.rpc('mcpServerStatus/list', { threadId, serverName: server, detail: 'toolsAndAuthOnly' })).data;
+  assert.equal(status.find(entry => entry.name === server)?.serverInfo?.version, version);
+}
+
+const { chromium } = require('playwright-core');
+async function verify() {
+  assert.equal(process.platform, 'win32');
+  const fixture = await fs.mkdtemp(path.join(tmpdir(), 'win-canvas-'));
+  process.env.CODEX_HOME = path.join(fixture, 'profile');
+  await fs.mkdir(process.env.CODEX_HOME);
+  if (process.env.RELEASE_PATH) {
+    const root=process.env.RELEASE_PATH;
+    const install=exec(process.env.ComSpec, ['/d','/c','Connect-Codex-GitHub-Updates.cmd'],{cwd:root,timeout:480000});
+    assert(install.includes('GitHub update source connected') && install.includes('v0.4.39 (git), enabled'),install);
+    assert(install.includes('MinGit ready'),install);
+    process.env.PATH += ';'+path.join(process.env.LOCALAPPDATA,'ProductImageAnnotation','tools','MinGit-2.56.1.2','cmd');
+    console.log('Public ZIP verified, .cmd installed without Git,',exec('git.exe',['--version']));
+    const again=exec(process.execPath, [path.join(root,'install','migrate.cjs')]);
+    assert(again.includes('v0.4.39 (git), enabled'),again);
+    console.log('Repeat installer passed');
+    if(process.env.CHECK_PATH === 'normal') {
+      process.env.PATH += ';' + process.env.ORIGINAL_PATH;
+    }
+    delete process.env.ORIGINAL_PATH;
+    const minGit=exec('where.exe',['git.exe']).split(/\r?\n/)[0];
+    assert(minGit.includes('ProductImageAnnotation'));
+    console.log('Check mode',process.env.CHECK_PATH, 'user MinGit first');
+  } else {
+    codex('plugin','marketplace','add',project);
+    codex('plugin','add',pluginId);
+  }
+  const host = await startAppServer(fixture);
+  let browser;
+  try {
+    const threadId = (await host.rpc('thread/start',{cwd:fixture,ephemeral:true})).thread.id;
+    await checkVersion(host,threadId,'0.4.39');
+    const listing=JSON.parse(codex('plugin','list','--marketplace',catalog,'--json')).installed.find(x=>x.pluginId===pluginId);
+    assert(listing.installed && listing.enabled);
+    const official=!!process.env.RELEASE_PATH;
+    assert.equal(listing.marketplaceSource.sourceType,official?'git':'local');
+    console.log('Installed source:',listing.marketplaceSource.sourceType);
+    if(official)assert.equal(listing.marketplaceSource.source,remote);
+    const before=(await tool(host,threadId,'product_image_local_versions')).structuredContent;
+    console.log('Before direct restore',before);
+    assert.notEqual(before.update,'local');
+
+    const html = (await host.rpc('mcpServer/resource/read',{threadId,server,uri:'ui://product-image-annotation/canvas.html'})).contents[0].text;
+    assert(html.includes('Ctrl + Enter') && html.includes('data-tool="protect"'));
+    assert.ok(["f1564ed62112307722c325f89b2ddf7ff3a787a3346357e296409c4d92348161", "cb2f0647b970e896080484ffabb298547c52607d4a1db808024bd1a8ee1ab84b"].includes(getSha(html)),getSha(html));console.log('MCP and Windows canvas',getSha(html));
+    browser = await chromium.launch({channel:'msedge',headless:true});
+    const page=await browser.newPage({viewport:{width:390,height:780}});
+    page.setDefaultTimeout(65000);
+    const messages=[],downloads=[];
+    await page.exposeFunction('bridge',async ({method,params})=>{
+      if(method==='ui/initialize')return {hostCapabilities:{downloadFile:{}},hostContext:{theme:'light'}};
+      if(method==='tools/call'){
+        const stamp=Date.now();
+        if(params.name==='export_product_image_final')console.log('Export request from panel', params.arguments.action);
+        try{
+          const out=await tool(host,threadId,params.name,params.arguments);if(!official && params.name==='export_product_image_final' && params.arguments.action==='save'){await sleep(Math.max(0,31200-(Date.now()-stamp)));console.log('Test delayed actual receipt past 31 seconds');}
+          if(params.name==='export_product_image_final'|| Date.now()-stamp>1500)console.log('MCP reply',params.name,Date.now()-stamp,out.structuredContent?.status||'ok');
+          return out;
+        }catch(e){console.log('MCP failed',params.name,Date.now()-stamp,e.message.slice(0,150));throw e}
+      }
+      if(method==='ui/message')messages.push(params);
+      if(method==='ui/download-file')downloads.push(Buffer.from(params.contents[0].resource.blob,'base64'));
+      return {};
+    });
+    await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+    await page.route('http://localhost:47855/',route=>route.fulfill({contentType:'text/html',body:`<style>body{margin:0}iframe{width:100vw;height:100vh;border:0}</style><script>window.onmessage=async e=>{let d=e.data;if(!d.id)return;try{const result=await bridge(d);e.source.postMessage({jsonrpc:"2.0",id:d.id,result},"*")}catch(err){e.source.postMessage({jsonrpc:"2.0",id:d.id,error:{message:err.message}},"*")}}</script><main></main>`}));
+    await page.goto('http://localhost:47855/');
+    const show=async()=>page.evaluate(h=>{const f=document.createElement('iframe');f.srcdoc=h;document.querySelector('main').replaceChildren(f)},html);
+    const el=id=>page.frameLocator('iframe').locator('#'+id);
+    await show();await el('historyButton:enabled').waitFor();
+    await el('canvasVersion').click();
+    const info=el('versionInfo');
+    const checkInfo=async()=>{
+      await sleep(3500);console.log('Update state',await info.textContent());await info.filter({hasText:official?'当前已是最新版':'本地安装尚未开启'}).waitFor({timeout:120000});
+      const state=(await tool(host,threadId,'product_image_local_versions')).structuredContent;
+      console.log('Recovered canvas',state,await info.textContent());
+      assert.equal(state.update,official?'current':'local');
+      assert.equal(await el('setupUpdate').isVisible(),!official);
+    };
+    await checkInfo();await el('retryUpdate').click();await sleep(450);await checkInfo();
+    assert.equal(messages.length,0);
+    if(!official){
+      await el('setupUpdate').click();await el('setupResult').filter({hasText:'已请求'}).waitFor();
+      assert.equal(messages.length,1);assert(messages[0].content[0].text.includes(remote.slice(0,-4)));assert(await el('setupUpdate').isDisabled());messages.length=0;
+    }
+    await el('canvasVersion').click();
+    console.log('PASS restore without open tool, retry and conditional setup action');
+    await tool(host,threadId,'open_product_image_annotation');
+    let png=await sharp({create:{width:512,height:512,channels:3,background:'#1544bf'}}).png().toBuffer();
+    const chooser=page.waitForEvent('filechooser');await el('drop').click();await (await chooser).setFiles({name:'blue.png',mimeType:'image/png',buffer:png});
+    await el('canvas').waitFor();await el('saveStatus').filter({hasText:'已存草稿'}).waitFor();
+    await el('sceneStart').click();assert.equal(await el('sceneStyle').inputValue(),'自动匹配');
+    await el('sceneStyle').selectOption({label:'自定义'});assert(await el('primary').isDisabled());
+    await el('taskText').fill('智能场景｜自定义\n会议桌');await el('sceneStyle').selectOption({value:''});
+    assert.equal(await el('taskText').inputValue(),'会议桌');await el('taskText').fill('');
+    console.log('PASS scene entry, empty custom blocked, exit without losing text');
+    await el('prompts').click();await el('newPrompt').click();
+    await el('promptName').fill('测试色彩');await el('promptBody').fill('保留纹理');await el('savePrompt').click();
+    await el('promptList button[data-use]').filter({hasText:'测试色彩'}).click();
+    assert.equal(await el('taskText').inputValue(),'保留纹理');
+    // No customer files. Tiny synthetic 2-page PDF, RGB PSD, vector and raster.
+    const psd=Buffer.alloc(40+3*8*8);
+    psd.write('8BPS');psd.writeUInt16BE(1,4);psd.writeUInt16BE(3,12);
+    psd.writeUInt32BE(8,14);psd.writeUInt32BE(8,18);psd.writeUInt16BE(8,22);psd.writeUInt16BE(3,24);
+    psd.fill(80,40,104);psd.fill(120,104,168);psd.fill(220,168);
+    const refs=[
+     {name:'green.svg',mimeType:'image/svg+xml',buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><path fill="#197356" d="M8 8H72V72H8Z"/></svg>')},
+     {name:'pages.pdf',mimeType:'application/pdf',buffer:Buffer.from('JVBERi0xLjcKJYGBgYEKCjUgMCBvYmoKPDwKL0ZpbHRlciAvRmxhdGVEZWNvZGUKL0xlbmd0aCA3Mwo+PgpzdHJlYW0KeJwr5DLQszRRMNAzBOOidC4DhXKu6FgFA4UULqAYEBoqmJsqmBooJOfCBUAkJhdEgUgjAwOFHC5jU2QWiM7gSuMK5AIA+dkV3gplbmRzdHJlYW0KZW5kb2JqCgo3IDAgb2JqCjw8Ci9GaWx0ZXIgL0ZsYXRlRGVjb2RlCi9MZW5ndGggNzcKPj4Kc3RyZWFtCnicK+Qy0DM0VTDQMwIRFqYKRelcBgrlXNGxCgYKKVyGQNJAwVDB3FTB1EAhORcuACIxuSAKRBoZGCjkcBmbIrNAdAZXGlcgFwApghZJCmVuZHN0cmVhbQplbmRvYmoKCjggMCBvYmoKPDwKL0ZpbHRlciAvRmxhdGVEZWNvZGUKL1R5cGUgL09ialN0bQovTiA1Ci9GaXJzdCAyNgovTGVuZ3RoIDMxMgo+PgpzdHJlYW0KeJzVUsFOwzAMvecrfIRT3KRNW1RVGmvLAU1MYwcE4lDWaBpCDeoyafw9dlM2cUBcQdVrYvu5tusXAYKCBEFDFkMMic7AgMlyKAoh1x/vFuSy3dq9kLe7bg9PxEFYEYffz0LO3aH3oERZinPGvPXtm9uKkAoRk78Yy8F1h40doGjqpkFMEdHEBIOoKjrnhJygyKaYyuhOSOMJ5Es1op5RrAkwacjh+MhNpvyaTuIa5lSBG2fBPtXlWnX4hvqtn7wUcuG6qvUWLqorhcpESukIdaSTx0v6HYNtvfu/w43971z/44Tf9szr5SUPljQQtixXdu8Ow4bWzrzGUYQulCYf7l5e7eZk1kd/c++5TnCwb2G7XXvtjqQzpIcmBZqQdTbre+dZf6Pmek8V2UomHf6xttJzW5+gkc2vCmVuZHN0cmVhbQplbmRvYmoKCjkgMCBvYmoKPDwKL1NpemUgMTAKL1Jvb3QgMiAwIFIKL0luZm8gMyAwIFIKL0ZpbHRlciAvRmxhdGVEZWNvZGUKL1R5cGUgL1hSZWYKL0xlbmd0aCA0NQovVyBbIDEgMiAyIF0KL0luZGV4IFsgMCAxMCBdCj4+CnN0cmVhbQp4nCXIsRUAEBBEwb9LIFSNfvWkn2OfZIIBqsyAoODQxPzXxQZpPXzgAnIqA/0KZW5kc3RyZWFtCmVuZG9iagoKc3RhcnR4cmVmCjcyNAolJUVPRg==','base64')},
+     {name:'blue.psd',mimeType:'image/vnd.adobe.photoshop',buffer:psd},
+     {name:'detail.png',mimeType:'image/png',buffer:await sharp({create:{width:35,height:36,channels:3,background:'#1ecaa8'}}).png().toBuffer()}
+    ];
+    await el('referenceUpload').setInputFiles(refs);
+    await el('designNext').click();
+    await el('designAccept').filter({hasText:'使用第 2 页'}).click();
+    const purposes=['颜色','纹理','标志','结构'];
+    for(let i=0;i<4;i++){await el('referenceCard button[data-ref="'+i+'"]').click();await el('referencePurpose').fill(purposes[i]);await el('closeReference').click()}
+    await el('saveStatus').filter({hasText:'已存草稿'}).waitFor();await sleep(650);
+    const r=await el('canvas').boundingBox();
+    await page.mouse.move(r.x+r.width*.28,r.y+r.height*.28);await page.mouse.down();await page.mouse.move(r.x+r.width*.72,r.y+r.height*.72,{steps:14});await page.mouse.up();
+    assert(await el('noteText').evaluate(v=>v===v.ownerDocument.activeElement));
+    await page.keyboard.insertText('改为绿色');await page.keyboard.press('Enter');await page.keyboard.insertText('只改框内');
+    await el('saveStatus').filter({hasText:'已存草稿'}).waitFor();await sleep(750);
+    assert.equal(messages.length,0);
+    await show();await el('canvas').waitFor();await sleep(450);
+    const restored=(await tool(host,threadId,'product_image_draft',{action:'read'})).structuredContent;
+    assert.equal(restored.state.annotations[0].text,'改为绿色\n只改框内');
+    assert.deepEqual(restored.state.references.map(r=>r.purpose),purposes);
+    console.log('PASS prompts, four references, purposes and draft');
+    await el('sceneStart').click();
+    await el('sceneStyle').selectOption({label:'城市通勤'});
+    assert.equal((await el('sendLabel').textContent()).trim(),'场景＋批注');
+    assert(await el('primary').isEnabled());
+    assert((await el('taskText').inputValue()).includes('智能场景｜城市通勤'));
+    await el('sceneStyle').selectOption({value:''});
+    assert.equal(messages.length,0);
+    console.log('PASS Windows restored annotation with scene selector, joint send enabled before leaving scene');
+    if(!await el('noteText').isVisible())await el('markers button').first().click();
+    const note=el('noteText');await note.focus();await note.dispatchEvent('compositionstart');await page.keyboard.press('Control+Enter');await note.dispatchEvent('compositionend');await sleep(330);assert.equal(messages.length,0);
+    await note.fill('改为绿色，保留框外');await page.keyboard.press('Control+Enter');
+    await el('runStatus').filter({hasText:'已发送'}).waitFor();
+    const id=await el('runId').textContent();
+    assert.equal(messages.length,1);assert(messages[0].content[0].text.includes(id));assert.equal(messages[0]._meta['openai/message'].target,'active');
+    const inputs=(await tool(host,threadId,'read_product_image_edit',{id})).structuredContent;
+    assert.equal(inputs.referenced_image_paths.length,5);
+    assert.deepEqual(inputs.references.map(r=>r.purpose),purposes);
+    for(let i=0;i<4;i++){
+      const im=sharp(inputs.referenced_image_paths[i+1]);
+      const {width,height}=await im.metadata();
+      const center=await im.extract({left:width>>1,top:height>>1,width:1,height:1}).removeAlpha().raw().toBuffer();
+      const wanted=[[25,115,86],[38,64,217],[80,120,220],[30,202,168]][i];
+      console.log('Reference',i+1,width,height,Array.from(center));
+      assert(wanted.every((value,j)=>Math.abs(center[j]-value)<=2));
+    }
+    console.log('PASS vector, PDF page 2, PSD and PNG colors');
+    console.log('PASS one message and five ordered model input files. No model call.');
+    const check=await tool(host,threadId,'read_product_image_edit',{id,parts:[{label:'色块中心',fact:'蓝色纯色区域',intent:'修改',x:.5,y:.5}],keepProduct:false});
+    const plan=check.structuredContent;
+    assert.ok(plan.inspectionId && !plan.keepProduct);
+    assert.equal(plan.parts[0].label,'色块中心');
+    assert.deepEqual(plan.referenced_image_paths,inputs.referenced_image_paths);
+    assert.ok(check.content.some(c=>c.type==='image'));
+    console.log('PASS named part and inspection sheet do not replace or reorder model inputs');
+    const candidatePath=path.join(path.dirname(inputs.files['source.png']),'candidate.png');
+    const dims=await sharp(inputs.files['crop.png']).metadata();
+    await sharp({create:{width:dims.width,height:dims.height,channels:3,background:'#36a36f'}}).png().toFile(candidatePath);
+    const {output}=(await tool(host,threadId,'finish_product_image_edit',{id,candidatePath,inspectionId:plan.inspectionId,partResults:['符合']})).structuredContent;
+    await el('download:enabled').waitFor({timeout:65000});
+    await el('qualityTitle').click();
+    await el('partReview button').filter({hasText:'色块中心'}).click();
+    await el('partHint').filter({hasText:'色块中心'}).waitFor();
+    assert.equal(await el('detailZoom').inputValue(),'4');
+    console.log('PASS part review focuses at 400 percent');
+    await el('detailSwap').click();await el('detailHeading').filter({hasText:'原图'}).waitFor();
+    await el('detailSwap').click();await el('detailHeading').filter({hasText:'终稿'}).waitFor();
+    await el('detailClose').click();console.log('PASS source and result zoom at 400 percent');
+    let pickers=0;
+    page.on('filechooser',()=>pickers++);
+    const second=await sharp({create:{width:410,height:370,channels:3,background:'#6B7280'}}).png().toBuffer();
+    await page.evaluate(async encoded=>{
+      const blob=await (await fetch('data:image/png;base64,'+encoded)).blob();
+      await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);
+    },second.toString('base64'));
+    await el('newImage').click();
+    assert(await el('drop').isVisible());
+    assert(await el('drop').evaluate(e=>e.ownerDocument.activeElement===e));
+    assert.equal(pickers,0);
+    await page.keyboard.press('Control+v');
+    await el('canvas').waitFor();
+    await el('saveStatus').filter({hasText:'已存草稿'}).waitFor();await sleep(650);
+    const drafts=(await tool(host,threadId,'product_image_draft',{action:'list'})).structuredContent.drafts;
+    assert.equal(drafts.length,1);assert.ok(drafts[0].slot);
+    const next=(await tool(host,threadId,'product_image_draft',{action:'read',slot:drafts[0].slot})).structuredContent;
+    assert.equal(next.slot,drafts[0].slot);
+    const latest=(await tool(host,threadId,'product_image_draft',{action:'read',slot:'latest'})).structuredContent;
+    assert.deepEqual(latest,next);
+    assert.equal(pickers,0);assert.equal(next.state.photo.width,410);assert.equal(next.state.photo.height,370);
+    assert.equal(next.state.annotations.length,0);assert.equal(next.state.references?.length||0,0);
+    assert.equal(next.state.instruction,'');assert.equal(await el('taskText').inputValue(),'');
+    assert.equal(messages.length,1);
+    console.log('PASS newImage then Ctrl+V with no extra click, no file chooser, new image, no leaked state');
+    await el('historyButton').click();
+    await el('historyList button').filter({hasText:'改为绿色，保留框外'}).click();
+    await el('download:enabled').waitFor();assert.equal(await el('runId').textContent(),id);
+    const start=Date.now(), src=await fs.readFile(output);
+    const psCount=()=> (spawnSync('tasklist.exe',['/FI','IMAGENAME eq powershell.exe','/FO','CSV','/NH'],{encoding:'utf8',timeout:3000}).stdout||'').split(/\r?\n/).filter(l=>/^"powershell.exe"/i.test(l)).length;
+    const receiptPath=path.join(path.dirname(output),'last-export.txt');
+    async function observe(){
+      const saved=await fs.readFile(receiptPath,'utf8').catch(()=>null);
+      const file=saved && await fs.readFile(saved).catch(()=>null);
+      const intact=(await fs.readFile(output)).equals(src);
+      console.log('Observed ms',Date.now()-start,'PowerShell count',psCount(),'source OK',intact,'receipt',!!saved,'copy matches',!!file && file.equals(src));
+      return !!file && file.equals(src);
+    }
+    await observe();
+    await el('download').click();await sleep(850);
+    await observe();
+    try {
+      await el('exportStatus').filter({hasText:'已保存终稿'}).waitFor({timeout:100000});
+    }catch(e){
+      console.log('Visible save state',await el('exportStatus').textContent(),await el('exportStatus').isVisible(),await el('download').isEnabled());
+      console.log('Panel state',await el('runStatus').textContent());
+      const receipt = path.join(path.dirname(output),'last-export.txt');
+      console.log('Receipt exists',!!(await fs.stat(receipt).catch(()=>null)));
+      let found=await observe();
+      while(!found && Date.now()-start<100000) {await sleep(5000);found=await observe()}
+      await el('exportMessage button[data-export=source]').click();
+      try {
+        await el('exportStatus').filter({hasText:'原单终稿路径'}).waitFor({timeout:31000});
+        const actual=await el('exportPath').textContent();
+        assert.equal(actual,output);
+        assert((await fs.readFile(actual)).equals(src));
+        console.log('PASS original path and bytes available after timeout',getSha(src));
+      }catch(failure){console.log('Fallback not confirmed',failure.name)}
+      await observe();
+      throw e;
+    }
+    await observe();
+    console.log('Confirmed saved status in canvas');
+    const final=await fs.readFile(output);const copied=await el('exportPath').textContent();
+    assert((await fs.readFile(copied)).equals(final));
+    console.log('Read saved PNG, checking second copy');const duplicate=(await tool(host,threadId,'export_product_image_final',{id,action:'save'})).structuredContent;
+    assert.notEqual(duplicate.path,copied);assert((await fs.readFile(duplicate.path)).equals(final));
+    console.log('PASS two saved PNGs, no overwrite, same bytes');
+    {
+    const U=path.join(process.env.CODEX_HOME,'plugins','cache',catalog,plugin,currentVersion);
+    const rect={width:400,height:400,channels:4};
+
+     const {protectScene}=await import(require('node:url').pathToFileURL(path.join(U,'product-detail.mjs')).href);
+     let faults=0;
+     for(const bg of [232,233,234,235,236,248,255]){
+       const src=Buffer.alloc(4*160000),dst=Buffer.alloc(4*160000);
+       for(let i=0;i<160000;i++){
+         const x=i%400,y=Math.trunc(i/400),inItem=x>=95&&x<305&&y>=66&&y<334;
+         const hole=x>=188&&x<212&&y>=188&&y<212;
+         const metal=x>=188&&x<212&&y>=130&&y<154;
+         for(let c=0;c<3;c++){
+           src[i*4+c]=!inItem||hole?bg:metal?205:35;
+           dst[i*4+c]=!inItem?195:hole?200:metal?191:42;
+         }
+         src[i*4+3]=dst[i*4+3]=255;
+       }
+       const other=await sharp(dst,{raw:rect}).png().toBuffer();
+       const r=await protectScene({info:rect,data:src},other,true);
+       const b=await sharp(r.image).ensureAlpha().raw().toBuffer();
+       let count=0;
+       for(let y=188;y<212;y++)for(let x=188;x<212;x++)if(b[(400*y+x)*4]!==200)count++;
+       const metal=b[(400*142+200)*4],inside=b[(400*120+120)*4];
+       console.log({bg,applied:r.protection.applied,changedInHole:count,metal,inside});
+       if(count || metal!==205 || inside!==35 || !r.protection.applied)faults++;
+     }
+    assert.equal(faults,0);
+    console.log('PASS 7 studio backgrounds retain fittings and clear opening');
+    }
+
+    const raw=await sharp(final).removeAlpha().raw().toBuffer();assert.equal(raw[0],21);assert.equal(raw[(512*256+256)*3+1],163);
+    await show();await el('historyButton:enabled').waitFor();await sleep(1000);
+    if(!await el('download').isVisible()){await el('historyButton').click();await el('historyList button').filter({hasText:'改为绿色，保留框外'}).click()}
+    await el('download:enabled').waitFor();assert.equal(await el('runId').textContent(),id);assert.equal(messages.length,1);
+    console.log('PASS Windows x64, Codex App Server, Edge 390px, draft restore, IME guard, Ctrl+Enter once, synthetic local edit, identical download and reopen', getSha(final));
+  } finally {await browser?.close();await host.close()}
+}
+verify().catch(err=>{console.error(err);process.exitCode=1});
