@@ -9,7 +9,8 @@ import { createInterface } from 'node:readline';
 import sharp from 'sharp';
 import { prompts } from './prompts.mjs';
 import { vectorize } from './vector.mjs';
-import { exportFinal, exportVector } from './export.mjs';
+import { designReference } from './design-reference.mjs';
+import { exportFinal, exportVector, openVector } from './export.mjs';
 import { detailPoints, assessResult, applyLocalEdit, isWholeImage, maxEditPixels, prepareLocalEdit, readAnnotations, saveEditInputs } from './local-edit.mjs';
 
 const resourceUri = 'ui://product-image-annotation/canvas.html';
@@ -79,6 +80,19 @@ async function localVersions() {
 }
 
 const tools = [
+  {
+    name: 'open_product_vector',
+    description: '打开本对话刚保存的矢量文件，或在所在文件夹中选中它。',
+    inputSchema: input({token:string,action:choice('open','reveal')},['token','action']),
+    _meta: appOnly,
+  },
+  {
+    name: 'product_design_reference',
+    description: '仅在本机读取设计稿，按页渲染参考图。关闭后释放原稿。',
+    inputSchema: input({action:choice('append','render','close'),token:string,kind:choice('svg','pdf','ai','psd'),
+      data:string,offset:{type:'integer',minimum:0},page:{type:'integer',minimum:1}}, ['action']),
+    _meta: appOnly,
+  },
   {
     name: 'vectorize_product_logo',
     description: '用原图在本机描摹平面标志。仅显式选择导出格式时保存文件。',
@@ -1002,6 +1016,15 @@ async function respond({ method, params = {} }) {
       const args = params.arguments ?? {};
       const thread = threadId(params._meta);
       switch (params.name) {
+        case 'open_product_vector':
+          await openVector(thread,args.token,args.action);
+          return success('已请求系统打开');
+        case 'product_design_reference': {
+          const {data,...info} = await designReference(args,thread);
+          const reply = success(data ? '参考图已渲染' : '已处理',info);
+          if (data) reply.content.push({type:'image',mimeType:'image/png',data});
+          return reply;
+        }
         case 'vectorize_product_logo': {
           if (!thread) throw Error('请在当前对话打开画布。');
           let bytes;
@@ -1014,8 +1037,8 @@ async function respond({ method, params = {} }) {
           if (args.from && !args.format) result.originalUrl='data:image/png;base64,'+bytes.toString('base64');
           if (!args.format) return success('已生成路径预览',result);
           if (result.digest !== args.digest) throw Error('当前预览已变化，请重新转换。');
-          const file = await exportVector(cleanLabel(args.name), result.bytes, args.format);
-          return success('矢量文件已保存', {path:file, digest:result.digest});
+          const saved = await exportVector(cleanLabel(args.name), result.bytes, args.format, thread);
+          return success('矢量文件已保存', {...saved, digest:result.digest});
         }
         case 'product_image_canvas_update': return canvasUpdate(args, thread);
         case 'check_product_image_update':

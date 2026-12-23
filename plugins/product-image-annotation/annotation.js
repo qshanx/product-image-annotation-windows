@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const version = '0.4.38';
+  const version = '0.4.39';
   const windowsKeys = /^Win/i.test(navigator.userAgentData?.platform || navigator.platform);
   for (const id of ['primary','followSend']) $(id).setAttribute('aria-keyshortcuts', windowsKeys ? 'Control+Enter' : 'Meta+Enter');
   $('canvasVersion').textContent = 'v' + version;
@@ -134,6 +134,7 @@
   }
   versionButton.addEventListener('click', async event => {
     if (!targetVersion) return;
+    if (waitingLogo) {event.preventDefault();notice('请先使用或移除待用参考图，再切换版本。');return;}
     if (photos.length || batch.open) {event.preventDefault();notice('请先完成批量修图或移除待发图片。');return;}
     event.preventDefault();
     if (switching) return;
@@ -281,6 +282,7 @@
   let references = [];
   let previousRequests = [];
   const recentPrompts = [];
+  let waitingLogo;
   let pendingReferences = 0;
   let referenceQueue = Promise.resolve();
   let annotations = [];
@@ -483,7 +485,8 @@
     $('vecCurrent').hidden=$('vecBegin').hidden=$('beginBatch').hidden=!connected;
     $('beginBatch').textContent=photos.length?'继续批量修图 · '+photos.length+' 张':'批量修图';
     $('historyButton').disabled = busy || transmitting || importing > 0 || pendingReferences > 0 || !connected;
-    $('drop').disabled = $('beginBatch').disabled = $('vecBegin').disabled = importing > 0;
+    $('drop').disabled = importing > 0;
+    $('beginBatch').disabled = $('vecBegin').disabled = importing > 0 || Boolean(waitingLogo);
     $('newImage').hidden = view === 'empty';
     $('newImage').disabled = busy || transmitting || importing > 0 || pendingReferences > 0 || Boolean(gesture || adjustment || pan || touchTransform) || (embedded && !connected);
     for (const name of ['editAgain', 'editResult']) $(name).disabled = busy || transmitting;
@@ -505,6 +508,7 @@
 
   function show(next) {
     view = next;
+    if (waitingLogo && next !== 'empty') holdLogo();
     $('editTools').hidden = next !== 'editor';
     $('compare').hidden = next !== 'run';
     $('saveStatus').hidden = true;
@@ -776,6 +780,7 @@
 
   async function choose(files) {
     if (busy || transmitting || importing || pendingReferences || !files.length || batch.open) return;
+    if (view === 'empty' && waitingLogo && files.length !== 1) return notice('已准备好参考图，请只添加一张商品主图。',true);
     if (files.length !== 1) return connected ? openBatch(files) : notice('批量修图需在 Codex 打开。',true);
     const generation = ++change;
     const label = $('drop').querySelector('strong');
@@ -787,7 +792,8 @@
       const next = await localPhoto(files[0]);
       if (view === 'empty') await saving;
       if (generation !== change || !(await allowReplace()) || generation !== change) return;
-      editPhoto(next);
+      const ref = view === 'empty' && waitingLogo;
+      editPhoto(next, [], ref ? [ref] : []);
       changed();
       if (next.adapted) notice('工作图已' + next.adapted + '，原文件未更改。');
     } catch (error) {
@@ -808,6 +814,79 @@
   const vector = $('vector');
   const stage = $('vecStage');
   let sourceLogo, drawing, vectorBusy=false;
+  let vectorReceipt;
+  function savedVector(receipt) {
+    vectorReceipt = receipt;
+    $('vecReceipt').hidden = !receipt;
+    $('vecPath').textContent = receipt?.path || '';
+    $('vecSaved').textContent = receipt ? '已保存 · ' + receipt.path.split(/[/\\]/).pop() : '';
+    if (receipt) requestAnimationFrame(() => $('vecReceipt').scrollIntoView({block:'nearest'}));
+  }
+  async function openSavedVector(action) {
+    if (!vectorReceipt || vectorBusy) return;
+    vectorLock(true);
+    try {
+      await callTool('open_product_vector',{token:vectorReceipt.token, action},15000);
+      vectorMessage('');
+    } catch (e) { vectorMessage(e.message,true); }
+    finally { vectorLock(false); }
+  }
+  $('vecReveal').onclick = () => openSavedVector('reveal');
+  $('vecOpen').onclick = () => openSavedVector('open');
+  $('vecCopy').onclick = async () => {
+    const receipt = vectorReceipt;
+    if (!receipt) return;
+    try { await navigator.clipboard.writeText(receipt.path); }
+    catch {
+      if (receipt !== vectorReceipt) return;
+      const range = document.createRange();
+      range.selectNodeContents($('vecPath'));
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      try { if (!document.execCommand('copy')) throw Error(); }
+      catch { return vectorMessage('已选中路径，请按 ⌘C 或 Ctrl+C 复制。'); }
+      getSelection().removeAllRanges();
+    }
+    if (receipt === vectorReceipt) vectorMessage('路径已复制。');
+  };
+  function holdLogo(ref) {
+    waitingLogo = ref;
+    $('waitingLogo').hidden = !ref;
+    if (ref) $('waitingPreview').src = ref.url;
+    else $('waitingPreview').removeAttribute('src');
+    controls();
+  }
+  $('waitingRemove').onclick = () => holdLogo();
+  $('vecUse').onclick = async () => {
+    if (!drawing || vectorBusy || busy || pendingReferences || importing) return;
+    if (view === 'editor' && references.length >= maxReferences)
+      return vectorMessage('每单最多 4 张参考图，请先移除一张。',true);
+    const generation = change;
+    vectorLock(true);
+    vectorMessage('正在生成参考图…');
+    try {
+      const name = sourceLogo.name.replace(/\.[^.]*$/,'') + '-矢量.svg';
+      const ref = await designReference(new File([drawing.svg],name,{type:'image/svg+xml'}));
+      if (generation !== change) return vectorMessage('商品已切换，请重新选择。',true);
+      ref.purpose = 'LOGO';
+      if (view === 'editor' && photo) {
+        references.push(ref);
+        renderReference();
+        changed();
+        notice('已添加为参考图 ' + references.length + '，可点击缩略图修改用途。');
+      } else {
+        if (view === 'run') {
+          if (record) rememberRequests(record);
+          ++change;
+          showEmptyCanvas();
+        }
+        holdLogo(ref);
+      }
+      vector.close();
+    } catch (e) { vectorMessage(e.message,true); }
+    finally { vectorLock(false); }
+  };
+
   function vectorMessage(text, error=false) {
     $('vecMsg').textContent=text;
     $('vecMsg').toggleAttribute('data-error',error);
@@ -973,6 +1052,7 @@
   async function convertLogo(input,inks,{format,groups}={}) {
     if(vectorBusy || !input) return;
     vectorLock(true);
+    savedVector();
     vectorMessage(format?'正在保存…':'正在提取轮廓，核对原图…');
     try {
       const logo=input instanceof File ? await localPhoto(input,4000000,true) : input;
@@ -981,7 +1061,8 @@
       else args.source=encoded(logo.url);
       const result=(await callTool('vectorize_product_logo',args,45000)).structuredContent;
       if(format){
-        vectorMessage('已保存到 '+result.path);
+        savedVector(result);
+        vectorMessage('');
         return;
       }
       if(logo!==sourceLogo){
@@ -1008,7 +1089,7 @@
     void convertLogo(files[0]);
   }
   function openVector(input) {
-    if(busy || transmitting || vector.open) return;
+    if(busy || transmitting || importing || pendingReferences || vector.open) return;
     if(!connected)return notice('请在 Codex 内打开正式画布。',true);
     moreMenu.hidePopover();
     $('exportMenu').hidePopover();
@@ -1023,6 +1104,7 @@
   $('vecClose').onclick=()=>vector.close();
   vector.oncancel=e=>{if(vectorBusy)e.preventDefault();};
   vector.onclose=()=>{
+    savedVector();
     drawing=sourceLogo=null;
     sampling=false;reviewIndex=-1;sampleStart=null;
     $('vecImg').removeAttribute('src');
@@ -1030,7 +1112,7 @@
     $('vecPick').hidden=false;
   };
   for(const b of $('vecTabs').children)b.onclick=()=>vectorView(b.dataset.mode);
-  $('vecFormat').onchange=()=>{ $('vecSave').textContent='保存 '+$('vecFormat').value;vectorMessage(''); };
+  $('vecFormat').onchange=()=>{ savedVector(); $('vecSave').textContent='保存 '+$('vecFormat').value;vectorMessage(''); };
   $('vecSave').onclick=()=>convertLogo(sourceLogo,drawing.inks,{format:$('vecFormat').value.toLowerCase()});
   $('vecZoom').onclick=()=>{
     const large=stage.toggleAttribute('data-large');
@@ -1143,6 +1225,91 @@
     $('refError').textContent = text;
   }
 
+  const designKind = file => /\.(svg|pdf|ai|psd)$/i.exec(file.name)?.[1].toLowerCase() ||
+    ({'application/pdf':'pdf','image/svg+xml':'svg','image/vnd.adobe.photoshop':'psd'})[file.type];
+  const pagePicker = $('designPages');
+  function chooseDesignPage(name, first, render) {
+    const number = $('designNumber'), preview = $('designPreview'), status = $('designStatus');
+    let current = first, selected, loading = false;
+    $('designName').textContent = name;
+    number.max = $('designTotal').textContent = first.pages;
+    function refresh() {
+      preview.src = current.url;
+      number.value = current.page;
+      $('designPrev').disabled = loading || current.page === 1;
+      $('designNext').disabled = loading || current.page === first.pages;
+      number.disabled = $('designAccept').disabled = loading;
+      status.textContent = loading ? '正在读取…' : current.width + ' × ' + current.height;
+      $('designAccept').textContent = '使用第 ' + current.page + ' 页';
+    }
+    async function go(page) {
+      if (loading) return;
+      if (!Number.isInteger(page) || page < 1 || page > first.pages || page === current.page) return refresh();
+      loading = true;
+      refresh();
+      try {
+        const next = await render(page);
+        if (pagePicker.open && pagePicker.onclose === close) current = next;
+      } catch (e) {
+        if (pagePicker.onclose === close) {
+          loading = false;
+          refresh();
+          status.textContent = e.message;
+          $('designAccept').disabled = true;
+        }
+        return;
+      }
+      loading = false;
+      if (pagePicker.onclose === close) refresh();
+    }
+    let finish;
+    const result = new Promise(resolve => { finish = resolve; });
+    function close() {
+      preview.removeAttribute('src');
+      number.onchange = number.onkeydown = pagePicker.onclose = null;
+      for (const id of ['designPrev','designNext','designCancel','designAccept']) $(id).onclick = null;
+      finish(selected);
+    }
+    pagePicker.onclose = close;
+    number.onchange = () => go(number.valueAsNumber);
+    number.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); void go(number.valueAsNumber); } };
+    $('designPrev').onclick = () => go(current.page - 1);
+    $('designNext').onclick = () => go(current.page + 1);
+    $('designCancel').onclick = () => pagePicker.close();
+    $('designAccept').onclick = () => { if (!loading) { selected = current; pagePicker.close(); } };
+    refresh();
+    pagePicker.showModal();
+    return result;
+  }
+
+  async function designReference(file) {
+    if (!file.size || file.size > maxImportBytes) throw Error('请选择非空且不超过 32 MB 的设计稿。');
+    const kind = designKind(file);
+    let token;
+    const send = (action, args) => callTool('product_design_reference', {action,token,...args}, 35000);
+    const render = async page => {
+      const response = await send('render',{page});
+      return {...response.structuredContent, url:imageUrl(response)};
+    };
+    try {
+      const block = 3 * 1024 * 1024;
+      for (let offset=0; offset<file.size; offset+=block) {
+        const data = encoded(await readImage(file.slice(offset,offset+block)));
+        const response = await send('append',{kind,offset,data});
+        token = response.structuredContent.token;
+        if (response.structuredContent.size !== Math.min(file.size,offset+block)) throw Error('设计稿未传完整，请重试。');
+      }
+      const first = await render(1);
+      const pic = first.pages > 1 ? await chooseDesignPage(file.name,first,render) : first;
+      if (!pic) return;
+      const suffix = first.pages > 1 ? ' · 第 ' + pic.page + ' 页' : '';
+      return {name:file.name + suffix, url:pic.url, width:pic.width, height:pic.height,
+        adapted:kind === 'psd' ? '读取 PSD 合成图' : '渲染 ' + kind.toUpperCase() + suffix};
+    } finally {
+      if (token) void send('close',{}).catch(() => {});
+    }
+  }
+
   function addReferences(files, replace) {
     if (view !== 'editor' || busy || importing || !files.length) return;
     const generation = change;
@@ -1153,7 +1320,16 @@
       if (!replace && references.length + files.length > maxReferences) throw new Error('每单最多 4 张参考图，请减少数量后再添加。');
       if (replace && files.length !== 1) throw new Error('请一次更换一张参考图。');
       const next = [];
-      for (const file of files) next.push({ ...await localPhoto(file, maxReferencePixels), purpose:'' });
+      for (const file of files) {
+        const design = designKind(file);
+        if (design) {
+          if (referenceDialog.open) $('refError').hidden = true;
+          else notice('正在本机读取 ' + design.toUpperCase() + '…');
+        }
+        const ref = design ? await designReference(file) : await localPhoto(file, maxReferencePixels);
+        if (!ref) { referenceError(); return; }
+        next.push({...ref, purpose:''});
+      }
       if (generation !== change || view !== 'editor') return;
       if (replace) {
         const index = references.indexOf(replace);
@@ -1288,15 +1464,20 @@
     if (!filesDragged(event)) return;
     event.preventDefault();
     document.body.removeAttribute('data-drag');
-    if (splitDialog.open || $('detailViewer').open) return;
-    if(vector.open) vectorFiles([...event.dataTransfer.files]);
-    else if(batch.open) void addBatch([...event.dataTransfer.files]);
-    else void choose([...event.dataTransfer.files]);
+    if (splitDialog.open || pagePicker.open || $('detailViewer').open) return;
+    const files = [...event.dataTransfer.files];
+    if (vector.open) vectorFiles(files);
+    else if (batch.open) void addBatch(files);
+    else if (view === 'editor' && (files.some(designKind) || referenceDialog.open ||
+             event.target.closest?.('#referenceCard,#addReference'))) addReferences(files,editingRef);
+    else if (files.some(designKind)) notice('设计稿用作参考图，请先打开一张商品主图。',true);
+    else void choose(files);
   });
   listen(window, 'paste', event => {
+    if (pagePicker.open) return;
     if (event.target.closest?.('dialog') && !referenceDialog.open && !batch.open && !vector.open) return;
     const data = event.clipboardData;
-    const files = [...(data?.files ?? [])].filter(file => !file.type || file.type.startsWith('image/'));
+    const files = [...(data?.files ?? [])].filter(file => !file.type || file.type.startsWith('image/') || designKind(file));
     if (!files.length) {
       for (const item of data?.items ?? []) {
         if (item.kind === 'file' && item.type.startsWith('image/')) {
@@ -1318,6 +1499,7 @@
     if (vector.open) vectorFiles(files);
     else if (batch.open) void addBatch(files);
     else if (view === 'editor' && photo) addReferences(files, editingRef);
+    else if (view === 'empty' && files.some(designKind)) notice('设计稿用作参考图，请先打开一张商品主图。',true);
     else if (view === 'empty') void choose(files);
     else if (view === 'run') notice('请先点「修改原批注」或「重新框选」，再粘贴参考图。');
   });

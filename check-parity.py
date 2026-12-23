@@ -18,7 +18,9 @@ def snapshot(repo):
         path = file.relative_to(root)
         if path.parts[0] in ('bin','node_modules') or not file.is_file():
             continue
-        data = file.read_bytes().replace(b'\r\n', b'\n')
+        data = file.read_bytes()
+        if file.suffix != '.wasm':
+            data = data.replace(b'\r\n', b'\n')
         if path.as_posix() == 'mcp.json':
             mcp = json.loads(data)
             server = mcp['mcpServers']['product_image_annotation']

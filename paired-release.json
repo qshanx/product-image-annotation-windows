@@ -1,19 +1,25 @@
 {
-  "version": "0.4.38",
+  "version": "0.4.39",
   "files": {
-    "annotation.js": "bf9e81158bcd4ce7f4e70c6d7966052a5a9c50c153b69f5dd1b0a72a8a3bc199",
-    "auto-update.mjs": "5422866ef38e0940a019fbac0a275ac991800abe7c28d1facbf15fc195402b6c",
-    "backend.mjs": "9ed9d5dfea65ad68aac5b6c4756e394d86109c6f2cc0d9876d624a890322656a",
-    "export.mjs": "e6d94865156d059a32aec655f6dbcae01ec84366f7b88f9b008cc10230701da9",
+    "annotation.js": "76b59f0670454668007b0eb28d716211cc9a6338085008dff123b11bf428f67a",
+    "auto-update.mjs": "22f706b694109f641af37d10bfd3c36c80e801280dd08eb1628c0e43b870bfd8",
+    "backend.mjs": "01b5f312aef987d7e838d7c41e187ed2d3e14448767e1366f10fb7f7c2ce880b",
+    "design-libs/NOTICES.txt": "3b85a6d76f0ee959e395ddbd90a7054662499f0dac17223cb41e2ad105121cb8",
+    "design-libs/pdfium.cjs": "50d76dcf9105cbb8bd99a2d1c38d0c10db02d017cb4779a24b325c8cf99ef230",
+    "design-libs/pdfium.wasm": "beeaf5bbff216d555fecec7cd486072838c4632a2272d31b52ef1fd05008fe7c",
+    "design-libs/psd.cjs": "ee6d2e34fcb922f0da03781a6f94e1f2e03c436d2012d1c4a925d44aa5c64aae",
+    "design-reference.mjs": "3ea7f0b3d70bd47563f6f6ee641a315abb612468e9aafeb59b36be5b9376e34b",
+    "design-render.mjs": "994d040d989f66e564b62e24de096ca3a89bda4e0c728d37f4476e2b08706fe2",
+    "export.mjs": "36b1326f043df576229dd640d3b5edab7df6115c27131022561f82af697880af",
     "local-edit.mjs": "efec3d31b4cd8aa60cae82ffa46ed1f22106d0ef574b9141c4a336ff2295aec4",
     "mcp.json": "96d27fb3f93d75d4176557902f30165c4c008c084345aaef14829e47a80563be",
-    "plugin.json": "a3ec57f2231804a9a34481c77a683ea04d28b384f1716f1b4a465d4de3246183",
+    "plugin.json": "729e52e55fe0d14f4c5c44082de3fcd52ae573aeab8906890e872ea12b4de63b",
     "product-detail.mjs": "2fd37633912a26c768f1f1cf5a57deabf50fbc55458f6f09f1d29a01b3ed87ae",
     "prompts.mjs": "2d9e7002c1b8b69d89ed7ff3884dc4a64cba5467661410c345d8e4f4b3ab68e6",
     "skills/product-image-workbench/SKILL.md": "3a3961992dc8a95c4113ad09493b5a4897ae7c2a3ca10494b692f2817e339d00",
     "skills/product-logo-replace/SKILL.md": "a198b9f2fbac726ab429071a999f92016ed3b8d30bbdc6db99e7c6ee8ff66505",
     "skills/product-logo-replace/references/replace-logo.md": "133546876201e657988d0fda1c74511453fc5d363a0da8e8e9d8b5358141ffc5",
     "vector.mjs": "60f020c8a816463e41b5e29da1d0699621790a83022edf1ec2009f90d0dc963b",
-    "画布预览.html": "d936cba6cf97bb8af4220d8b02153ce1b389f1f75c35794d2606754e56b922e9"
+    "画布预览.html": "77ace995cf05cf62c3cbb479101208f5ad7d72e54a0fb40bc69bcd423f9e6913"
   }
 }

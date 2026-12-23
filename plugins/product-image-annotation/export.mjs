@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants, lstat, mkdir, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -96,10 +96,29 @@ async function lastCopy(receipt, bytes) {
   } catch { /* The user may have moved or deleted their copy. */ }
 }
 
-export async function exportVector(name, bytes, format) {
+// A save receipt binds a native open/reveal request to the exact file we wrote.
+const vectors = new Map();
+const fingerprint = bytes => createHash('sha256').update(bytes).digest('hex');
+export async function openVector(thread, token, action) {
+  const saved = vectors.get(token);
+  if (!thread || thread !== saved?.thread || saved.expires < Date.now() || !['open','reveal'].includes(action))
+    throw Error('保存凭据已失效，请重新保存。');
+  const {file,size,digest} = saved;
+  const bytes = await readRegular(file, size).catch(() => null);
+  if (!bytes || fingerprint(bytes) !== digest || await realpath(file) !== file)
+    throw Error('刚保存的文件已移动或更改，请核对路径或重新保存。');
+  try { await launch(file, action === 'reveal'); }
+  catch { throw Error('系统无法打开，请复制路径后手动查找。'); }
+}
+
+export async function exportVector(name, bytes, format, thread) {
   if (!['svg','pdf','eps'].includes(format)) throw Error('不支持该矢量格式。');
   const file = suggestedName(name).replace(/-修改图\.png$/, '-矢量.' + format);
-  return save(path.join(await downloads(), file), bytes, true, '.' + format);
+  const saved = await save(path.join(await downloads(), file), bytes, true, '.' + format);
+  const token = randomUUID();
+  if (vectors.size >= 64) vectors.delete(vectors.keys().next().value);
+  vectors.set(token, {thread, file:saved, size:bytes.length, digest:fingerprint(bytes), expires:Date.now()+3600000});
+  return {path:saved, token};
 }
 
 async function save(file, bytes, numberDuplicates, extension = '.png') {
