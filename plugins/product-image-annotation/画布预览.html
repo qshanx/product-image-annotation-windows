@@ -494,6 +494,16 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 #detailHeading{font-size:15px;margin:0}
 #detailPhoto{display:block;flex:none;height:auto}
 #qualityDetails{overflow-wrap:anywhere}
+#scopeMark{position:absolute;pointer-events:none;outline:2px dashed #ba5109;outline-offset:3px;box-shadow:0 0 0 3px #fffb;border-radius:2px}
+.viewport[data-clean] #scopeMark{visibility:hidden}
+#editor #scopeTip{padding:3px 4px 6px;font-size:13px;line-height:1.4;white-space:normal;text-align:left;color:var(--error);font-weight:550}
+#partReview:not(:empty){display:grid;gap:3px;margin:7px 0;color:var(--muted)}
+#partReview button{display:flex;justify-content:space-between;align-items:center;gap:6px;min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:left;border:0;background:var(--soft,var(--paper));color:var(--ink);padding:7px 9px;font-size:13px;border-radius:7px}
+#partReview button:hover{background:var(--active)}
+#partReview small{font-size:12px;white-space:nowrap;color:var(--accent)}
+#partReview [data-check] small{color:var(--error)}
+#partHint:not(:empty){color:var(--ink);font-size:13px;line-height:1.45;padding:4px 0 9px;overflow-wrap:anywhere}
+#detailViewer:has(#partHint:not(:empty)) #detailScroll{height:calc(80dvh - 142px)}
 </style>
 </head>
 <body>
@@ -570,6 +580,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
             <div class="sheet" id="sheet">
               <img id="photo" alt="待修改的商品图" draggable="false">
               <canvas id="canvas"></canvas>
+              <div id="scopeMark" hidden></div>
               <div id="brushTip" hidden></div>
               <div class="markers" id="markers"></div>
               <div class="target-handles" id="targetHandles"></div>
@@ -595,6 +606,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
           <span id="inputHint" class="small" role="status"></span>
         </div>
         <div id="composer">
+          <button type="button" id="scopeTip" hidden></button>
           <div id="referenceCard" class="reference-list" role="group" aria-label="参考图，点击预览或说明用途" hidden></div>
           <div id="taskPanel">
             <label id="taskLabel" for="taskText">整图要求</label>
@@ -649,7 +661,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
       <button type="button" data-export="source" hidden>查看原件</button>
       <button type="button" data-export="host" hidden>通过 Codex 下载</button>
     </div>
-    <details id="quality" hidden><summary id="qualityTitle"></summary><span id="qualityDetails"></span></details>
+    <details id="quality" hidden><summary id="qualityTitle"></summary><div id="partReview"></div><span id="qualityDetails"></span></details>
     <div class="run-head" id="runHead">
       <div><span id="runStatus" class="status-pill" role="status"></span><p id="runDetail" class="notice"></p></div>
     </div>
@@ -753,6 +765,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
     <select id="detailZoom" aria-label="细节缩放"><option value="1">100%</option><option value="2">200%</option><option value="4">400%</option></select>
     <button type="button" id="detailNext" hidden>定位细节</button>
   </div>
+  <div id="partHint" role="status"></div>
   <div id="detailScroll" tabindex="0" aria-label="拖动或用方向键查看细节"><img id="detailPhoto" alt="成图细节" draggable="false"></div>
   <p class="small">拖动查看 · 按 Esc 返回</p>
 </dialog>

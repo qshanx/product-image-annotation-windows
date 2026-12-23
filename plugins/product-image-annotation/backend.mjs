@@ -1,3 +1,4 @@
+import { inspectionSchema, inspectParts, inspectionSheet, partChecks, protectScene } from './product-detail.mjs';
 import { checkForUpdate, updateStatus } from './auto-update.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -146,13 +147,15 @@ const tools = [
   },
   {
     name: 'read_product_image_edit',
-    description: '读取这单原图、局部裁片、选区指引、参考图和批注。使用内置 ImageGen 执行局部修改。',
-    inputSchema: jobInput,
+    description: '读取本单原图和细节近景。首次传 id，按实图识别后用 id 和 parts 再读一次，核对部件近景并取得本单生成要求。不要重复生成。',
+    inputSchema: input({id:string, parts:inspectionSchema, keepProduct:{type:'boolean',description:'仅确认原角度、不透明、单个实物、只换环境时为 true。透明、反光、换视角、改款或无法确定时为 false。'}},['id']),
   },
   {
     name: 'finish_product_image_edit',
     description: '把 Codex ImageGen 的候选图按该单选区回贴，保存全尺寸终稿，并同步给原画布。',
-    inputSchema: input({ id: string, candidatePath: string, detailReview: { type:'string', maxLength:240, description:'按实图写下品类、场景及核对过的可见配件、文字和纹理，有不确定处明确写出。' } }, ['id', 'candidatePath']),
+    inputSchema: input({ id: string, candidatePath: string, inspectionId:string,
+      partResults:{type:'array',maxItems:6,items:choice('符合','异常','看不清'),description:'按本单部件清单顺序逐一对照候选图。未核对请省略，不得推测。'},
+      detailReview: { type:'string', maxLength:240, description:'按实图写下品类、场景及核对过的可见配件、文字和纹理，有不确定处明确写出。' } }, ['id', 'candidatePath']),
   },
 ];
 
@@ -581,7 +584,7 @@ async function prepare({ id = randomUUID(), source, mask, annotations, name, ref
       instruction, whole, crop: edit.crop,
       previousId: from?.id, printBase,
       ...(isolateColor && { isolateColor }),
-      details: detailPoints(edit),
+      details: detailPoints(edit, points),
       referenceName: metadata[0]?.name,
       references: metadata,
     };
@@ -699,7 +702,7 @@ function regionHint(item, job) {
     (item.angle ? '，顺时针角度 ' + item.angle + '°' : '');
 }
 
-async function describe(id, thread) {
+async function describe({id, parts, keepProduct}, thread) {
   const job = await loadJob(id, thread);
   const whole = Boolean(job.saved?.whole);
   const names = whole ? ['source.png'] : ['crop.png', 'selection-guide.png', 'source.png'];
@@ -728,7 +731,17 @@ async function describe(id, thread) {
   ].join('\n');
   const crop = job.saved?.crop;
   const scene = whole && instruction?.match(/^智能场景｜([^\n]{1,32})/u)?.[1];
-  const detailHint = job.saved?.details?.map(p =>
+  const planFile=path.join(job.dir,'inspection.json');
+  let plan;
+  if (!job.result && job.saved?.crop) {
+    if (parts!==undefined) {
+      plan=inspectParts(parts,keepProduct,job,scene);
+      await writeCache(planFile,JSON.stringify(plan));
+      if ((await optional(readJson(planFile)))?.id!==plan.id) throw Error('部件清单未保存，请重读该单。');
+    } else plan=await optional(readJson(planFile));
+  }
+  const spots=plan?.parts??job.saved?.details??[];
+  const detailHint = spots.map(p =>
     Math.round(p.u*100)+'% × '+Math.round(p.v*100)+'%').join('、');
   const imagePrompt = job.result ? undefined : [
     scene && (scene === '自动匹配'
@@ -741,6 +754,9 @@ async function describe(id, thread) {
         (crop ? '和比例（' + crop.width + ' × ' + crop.height + ' px）' : '') +
         '，禁止移动、缩放或重裁底图。范围是可修改的上限，不必填满。',
     notes,
+    ...(plan?.parts??[]).map(p=>'图 1 左 '+Math.round(p.u*100)+'% 上 '+Math.round(p.v*100)+'% · '+p.label+
+      (p.intent==='待辨'?'看不清，沿用原状，不推断隐藏结构':('（'+p.intent+'）'+(p.basis>1?'依据图 '+p.basis+' · ':'')+p.fact))),
+    plan?.enabled && '只换背景，保持实物轮廓原位，角度、朝向、尺寸和颜色不变，不允许遮挡商品或新增同款。',
     ...references.map((ref, index) => '图 ' + (index + 2) + '（参考图 ' + (index + 1) + '）用途：' +
       (ref.purpose || '按本单要求对照细节')),
     references.length && '以图 1 为底图。参考图只提供指定内容，除明确要求外不移植其他物件、背景或版式。',
@@ -749,27 +765,41 @@ async function describe(id, thread) {
     '保留未指定变动的轮廓、原色、配件数量、遮挡关系、材质纹理和光影。原有文字和标志不得擅自重写或添字。',
   ].filter(Boolean).join('\n');
   await writeStatus(job, 'processing');
-  return success([
+  const reply=success([
     '标注单 ' + id, job.result && notes, JSON.stringify(files),
     job.result
       ? '已有终稿，只展示并提供本单修改终稿.png 的下载链接，不要再次生成或使用候选图。'
       : 'ImageGen 编辑要求（imagePrompt）：\n' + imagePrompt,
-    !job.result && detailHint && '请先放大核对图 1 的高细节位置（从左、从上）：'+detailHint+'。这些坐标仅用于检查，不是新增的修改要求。',
+    !job.result && detailHint && '近景从左到右、从上到下，对应图 1 的位置（从左、从上）'+detailHint+'。近景只看细节，禁止作为生成参考图。',
+    !job.result && !plan && '先看图 1 全图与近景，再按同一 id 带 parts 调用 read_product_image_edit，记录 1–6 项实物证据（名称、数量或连接方式、位置、保留或修改或待辨）。参考图提供依据时用 basis 指明图号。再独立检查易遗漏的孔、拉头、接缝及文字。只在确认是原角度、不透明且只换环境时传 keepProduct=true。不要让用户填表。',
+    plan && '本单 inspectionId='+plan.id+'。逐项查看近景，必要时先修正清单。对照候选后在 finish_product_image_edit 传此 inspectionId 及同序 partResults。',
     !job.result && '看原图识别商品及关键部件，把实际可见的保留项写进本次 ImageGen 指令。对照候选逐项检查，发现漏件、错字或断线时针对性修正。调用 finish_product_image_edit 时在 detailReview 简述实图核对结果。',
     !job.result && !whole && '先对照编号指引和干净裁片，把每处位置落实到可见部件。绿色是扣除保护范围后的允许区域，箭头只看尖端。指引图不得作为模型输入。',
     !job.result && references.length > 0 && '先逐张查看，再将下列列表完整传入同一次 ImageGen 调用。首张为干净底图，后续按顺序为全部参考图。不能仅用文字转述、拼图、漏图或将指引图混入；若无法完整传入，明确报错并标记失败。换标时按 product-logo-replace 核对字形、透视、材质和遮挡。\nreferenced_image_paths=' + JSON.stringify(referenced_image_paths),
-    !job.result && '用 imagePrompt 和已核实的部件位置发起一次内置 ImageGen 请求，生成一张候选图。放大逐项检查修改、文字、细线和保留项。只有定位到具体缺陷时才定向重试。通过后调用 finish_product_image_edit，查看返回的 output，仅展示并链接这份终稿。无法完成时调用 set_product_image_edit_status 标记 failed 并注明原因。',
+    !job.result && plan && '用 imagePrompt 和已核实的部件位置发起一次内置 ImageGen 请求，生成一张候选图。放大逐项检查修改、文字、细线和保留项。只有定位到具体缺陷时才定向重试。通过后调用 finish_product_image_edit，查看返回的 output，仅展示并链接这份终稿。无法完成时调用 set_product_image_edit_status 标记 failed 并注明原因。',
   ].filter(Boolean).join('\n'), { id, notes, files, references, referenced_image_paths,
-    ...(job.result ? { output: files[outputName] } : { imagePrompt, detailHint, scene }) });
+    ...(job.result ? { output: files[outputName] } : { imagePrompt, detailHint, scene,
+      ...(plan && {inspectionId:plan.id,parts:plan.parts,keepProduct:plan.enabled}) }) });
+  if (!job.result && job.saved?.crop && spots.length) {
+    reply.content.push(await inspectionSheet(files['crop.png'],job.saved.crop,spots));
+  }
+  return reply;
 }
 
-async function finish({ id, candidatePath, detailReview }, thread) {
+async function finish({ id, candidatePath, detailReview, inspectionId, partResults }, thread) {
   const job = await loadJob(id, thread);
   const output = path.join(job.dir, outputName);
   const done = async () => {
     const report = job.quality ?? await optional(readJson(path.join(job.dir, 'quality.json')));
     const weak = report?.landmarks?.filter(p=>p.weaker).length;
-    return success((weak ? '有 '+weak+' 处细线对比度下降，请放大复核。' : '')+'已合成终稿。请查看 output 复核实际回贴效果。回复中的图片和下载链接都使用同一份终稿，不使用候选图或预览图。文件路径为 ' + output, { id, output, quality:report });
+    const reply=success((weak ? '有 '+weak+' 处细线对比度下降，请放大复核。' : '')+'已合成终稿。请查看 output 复核实际回贴效果。回复中的图片和下载链接都使用同一份终稿，不使用候选图或预览图。文件路径为 ' + output, { id, output, quality:report });
+    if (report?.parts?.length) {
+      reply.content.push(asText('以下是回贴后的终稿局部，顺序为 '+report.parts.map(p=>p.label).join('、')+'。和原图逐一对照。候选核对不能替代终稿复核。'+
+        (report.protection?.applied?'主体内部已使用原图，边缘、阴影和细小配件仍需核对。':(report.protection?.reason??''))));
+      const sheet=await inspectionSheet(output,report,report.parts.map(p=>({u:p.x,v:p.y}))).catch(()=>null);
+      if(sheet) reply.content.push(sheet);
+    }
+    return reply;
   };
   if (job.result) return done();
   if (typeof candidatePath !== 'string' || !path.isAbsolute(candidatePath)) throw new Error('请提供 Codex 保存的候选图路径。');
@@ -799,8 +829,15 @@ async function finish({ id, candidatePath, detailReview }, thread) {
     }
   }
   if (job.saved?.isolateColor) edit.isolateColor = true;
-  const image = await applyLocalEdit(edited, edit, base);
+  const plan=await optional(readJson(path.join(job.dir,'inspection.json')));
+  const parts=partChecks(plan,inspectionId,partResults);
+  const rendered=await applyLocalEdit(edited,edit,base);
+  const scene=job.saved?.whole && job.saved.instruction?.startsWith('智能场景｜');
+  const {image,protection}=scene ? await protectScene(edit.original,rendered,
+    plan?.enabled && (plan.id===inspectionId && parts.every(p=>p.status==='符合') ? true : 'review')) : {image:rendered};
   const quality = await assessResult(image, edit, job.annotations, job.saved?.details);
+  if (protection) quality.protection=protection;
+  if (parts) quality.parts=parts;
   if (typeof detailReview === 'string' && detailReview.trim()) quality.review=detailReview.trim().slice(0,240);
   const temporary = path.join(job.dir, randomUUID() + '.png');
   try {
@@ -875,7 +912,7 @@ async function respond({ method, params = {} }) {
           await writeStatus(job, args.status, reason);
           return getJob({ id: args.id }, thread);
         }
-        case 'read_product_image_edit': return describe(args.id, thread);
+        case 'read_product_image_edit': return describe(args, thread);
         case 'finish_product_image_edit': return finish(args, thread);
         default: throw new Error('找不到该工具。');
       }

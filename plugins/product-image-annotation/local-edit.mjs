@@ -290,18 +290,75 @@ function detailGrid(data, width, height, crop) {
   return grid;
 }
 
-export function detailPoints({original, crop}) {
+// Anchor the first checks inside the effective selection. Reserve an edge
+// check for single edits and keep the original contrast checks as context.
+function editAnchors({original, crop, alpha}, items) {
+  if (!alpha) return [];
+  const {width,height}=original.info;
+  const cells=new Map();
+  for(let y=0;y<crop.height;y++){
+    const row=12*Math.floor(12*y/crop.height);
+    let idx=(y+crop.top)*width+crop.left;
+    for(let x=0;x<crop.width;x++,idx++){
+      if (!alpha[idx]) continue;
+      const cell=row+Math.floor(12*x/crop.width);
+      let t=cells.get(cell);
+      if (!t) cells.set(cell,t={cell,count:0,x:0,y:0});
+      t.count++; t.x+=x; t.y+=y;
+    }
+  }
+  const all=[...cells.values()];
+  for (const c of all) {
+    c.x/=c.count; c.y/=c.count;
+    c.fill=Math.min(1,144*c.count/(crop.width*crop.height));
+  }
+  const anchors=[];
+  const edits=items.filter(a=>a.role!=='protect');
+  const add=(c,label)=>{
+    if (!c || anchors.some(p=>p.cell===c.cell)) return;
+    // A cell's centroid can be inside a cutout or an erased stroke.
+    const col=c.cell%12,row=Math.floor(c.cell/12);
+    let best=Infinity,u,v;
+    for (let y=Math.ceil(row*crop.height/12);y<Math.ceil((row+1)*crop.height/12);y++)
+      for(let x=Math.ceil(col*crop.width/12);x<Math.ceil((col+1)*crop.width/12);x++){
+        const dist=(x-c.x)**2+(y-c.y)**2;
+        if(dist<best && alpha[(y+crop.top)*width+x+crop.left]){
+          best=dist;u=(x+.5)/crop.width;v=(y+.5)/crop.height;
+        }
+      }
+    if (best<Infinity) anchors.push({cell:c.cell,u,v,label});
+  };
+  for (const item of edits.length?edits:[null]) {
+    const [p,q]=item?.points??[];
+    const target=item?.tool==='rectangle'?[(p[0]+q[0])/2,(p[1]+q[1])/2]:
+      item?.tool==='arrow'?q:item?.scanRows?null:p;
+    const x=target?target[0]*width-crop.left:crop.width/2;
+    const y=target?target[1]*height-crop.top:crop.height/2;
+    const cost=t=>Math.hypot((t.x-x)/crop.width,(t.y-y)/crop.height)-.12*t.fill;
+    add(all.reduce((a,c)=>!a||cost(c)<cost(a)?c:a,null),'修改位置');
+    if (anchors.length>=4) break;
+  }
+  if (anchors.length===1) {
+    const a=anchors[0];
+    const score=c=>Math.min(c.fill,1-c.fill)*(1+Math.hypot(c.x/crop.width-a.u,c.y/crop.height-a.v));
+    add(all.filter(t=>a.cell!==t.cell).sort((x,y)=>score(y)-score(x))[0],'选区边缘');
+  }
+  return anchors;
+}
+
+export function detailPoints(edit, items=[]) {
+  const {original, crop, alpha}=edit;
   const {width,height} = original.info;
-  if (Math.min(crop.width,crop.height)<48) return [];
+  if (!alpha && Math.min(crop.width,crop.height)<48) return [];
   const scores = detailGrid(original.data, width, height, crop);
-  const points = [];
+  const points = editAnchors(edit,items);
   for (const cell of Array.from(scores.keys()).sort((a,b)=>scores[b]-scores[a])) {
     if (scores[cell]<900 || points.length>=4) break;
-    const u = (cell%12+.5)/12, v = (Math.floor(cell/12)+.5)/12;
-    if (points.some(p=>Math.hypot(p.u-u,p.v-v)<.2)) continue;
-    points.push({cell, strength:scores[cell], u, v, x:(crop.left+u*crop.width)/width, y:(crop.top+v*crop.height)/height});
+    const u=(cell%12+.5)/12, v=(Math.floor(cell/12)+.5)/12;
+    if (points.some(p=>p.cell===cell||Math.hypot(p.u-u,p.v-v)<.2)) continue;
+    points.push({cell,u,v});
   }
-  return points;
+  return points.map(p=>({...p,strength:scores[p.cell],x:(crop.left+p.u*crop.width)/width,y:(crop.top+p.v*crop.height)/height}));
 }
 
 export async function assessResult(image, edit, items, details = []) {
@@ -335,7 +392,7 @@ export async function assessResult(image, edit, items, details = []) {
   let landmarks;
   if (details.length) {
     const grid = detailGrid(raw.data,width,height,edit.whole ? {left:0,top:0,width,height} : edit.crop);
-    landmarks = details.map(({cell, strength, x, y}) => ({x, y, weaker:grid[cell]<strength*.38}));
+    landmarks = details.map(({cell, strength, x, y}) => ({x, y, weaker:strength>=900 && grid[cell]<strength*.38}));
   }
   return {width,height,...(resized && {sourceWidth,sourceHeight}),changed,visible,landmarks,
     outside:edit.whole?null:outside,protectedPixels,protectedChanges};
