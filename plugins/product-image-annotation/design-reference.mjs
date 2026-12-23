@@ -1,10 +1,49 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import { tmpdir } from 'node:os';
 
 const MiB = 1024 * 1024;
 const uploads = new Map();
-const renderer = fileURLToPath(new URL('./design-render.mjs', import.meta.url));
+// The launcher can retire the version directory while a page picker is open.
+// Pin only the renderer and its dependencies for this process, never user files.
+function rendererRuntime() {
+  const source = path.dirname(fileURLToPath(import.meta.url));
+  let dir;
+  function cleanup() {
+    try { rmSync(dir, {recursive:true,force:true}); } catch {}
+  }
+  try {
+    dir = mkdtempSync(path.join(tmpdir(), 'product-render-'));
+    const keep = (from, to) => {
+      try { linkSync(from, to); }
+      catch { copyFileSync(from, to); }
+    };
+    function mirror(name) {
+      mkdirSync(path.join(dir, name));
+      for (const entry of readdirSync(path.join(source, name), {withFileTypes:true})) {
+        const rel = path.join(name, entry.name);
+        if (entry.isDirectory()) mirror(rel);
+        else if (entry.isFile()) keep(path.join(source, rel), path.join(dir, rel));
+      }
+    }
+    mirror('node_modules');
+    mirror('design-libs');
+    keep(path.join(source, 'design-render.mjs'), path.join(dir, 'design-render.mjs'));
+    const node = process.platform === 'win32' ? path.join(dir, 'node.exe') : process.execPath;
+    if (node !== process.execPath) keep(process.execPath, node);
+    process.once('exit', cleanup);
+    process.once('SIGTERM', () => process.exit(143));
+    process.once('SIGINT', () => process.exit(130));
+    return {node, dir};
+  } catch {
+    if (dir) cleanup();
+    return {node:process.execPath, dir:source};
+  }
+}
+const runtime = rendererRuntime();
 let rendering = false;
 
 function remove(token) {
@@ -14,8 +53,8 @@ function remove(token) {
 
 function render(entry, page) {
   return new Promise((resolve, reject) => {
-    const child = execFile(process.execPath, ['--max-old-space-size=384', renderer, entry.kind, String(page)], {
-      windowsHide: true, timeout: 25000, maxBuffer: 12 * MiB, encoding:'utf8',
+    const child = execFile(runtime.node, ['--max-old-space-size=384', 'design-render.mjs', entry.kind, String(page)], {
+      cwd: runtime.dir, windowsHide: true, timeout: 25000, maxBuffer: 12 * MiB, encoding:'utf8',
     }, (error, output) => {
       if (!error) {
         try {

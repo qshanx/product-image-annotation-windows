@@ -2,6 +2,7 @@
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import sharp from 'sharp';
+import { crc32, deflateSync } from 'node:zlib';
 
 const require = createRequire(import.meta.url);
 const [, , kind, pageArg] = process.argv;
@@ -43,7 +44,19 @@ async function composite(bytes) {
   if (!parsed.imageData || parsed.imageResources?.versionInfo?.hasRealMergedData === false) throw Error();
   const {width,height,data} = parsed.imageData;
   if (data.length !== width*height*4) throw Error();
-  return raw(data.BYTES_PER_ELEMENT === 2 ? Uint8Array.from(data, value => Math.round(value/257)) : data, width, height);
+  const image = raw(data.BYTES_PER_ELEMENT === 2 ? Uint8Array.from(data, value => Math.round(value/257)) : data, width, height);
+  const icc = parsed.imageResources?.iccProfile;
+  if (!icc?.length) return image;
+  const profile = Buffer.from(icc);
+  if (profile.length < 128 || profile.readUInt32BE(0) !== profile.length ||
+      profile.toString('ascii',36,40) !== 'acsp' || profile.toString('ascii',16,20) !== 'RGB ') throw Error();
+  // Sharp cannot attach an input ICC profile to raw RGBA. Tag the lossless
+  // intermediate before letting libvips convert to sRGB, keeping alpha intact.
+  const png = await image.png({compressionLevel:1}).toBuffer();
+  const chunk = Buffer.concat([Buffer.alloc(4),Buffer.from('iCCPPSD\0\0'),deflateSync(profile),Buffer.alloc(4)]);
+  chunk.writeUInt32BE(chunk.length-12,0);
+  chunk.writeUInt32BE(crc32(chunk.subarray(4,-4)),chunk.length-4);
+  return sharp(Buffer.concat([png.subarray(0,33),chunk,png.subarray(33)]),{limitInputPixels:maxPixels}).toColourspace('srgb');
 }
 
 async function documentPage(bytes) {
