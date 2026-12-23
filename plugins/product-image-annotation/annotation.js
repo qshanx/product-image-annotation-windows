@@ -2273,7 +2273,8 @@
     detailScale=zoom;
     $('detailZoom').value=String(zoom);
     const full=resultDimensions(record);
-    img.style.width=Math.round((recordImages.result.startsWith('data:image/png;')?full.width:img.naturalWidth)*zoom)+'px';
+    // Use one coordinate space even when the host sends a smaller WebP preview.
+    img.style.width=Math.round(full.width*zoom)+'px';
     if(!detail.open)detail.showModal();
     aimAt(reset ? .5 : x,reset ? .5 : y);
   }
