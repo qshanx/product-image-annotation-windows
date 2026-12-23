@@ -40,7 +40,9 @@ export function isWholeImage(item) {
 function cropAround(bounds, width, height) {
   const regionWidth = bounds.right - bounds.left + 1;
   const regionHeight = bounds.bottom - bounds.top + 1;
-  const side = Math.ceil(Math.max(320, regionWidth * 1.5, regionHeight * 1.5));
+  const span = Math.max(regionWidth, regionHeight);
+  // Make small details legible without losing the surrounding seams and highlights.
+  const side = Math.ceil(Math.max(128, Math.min(320, span * 4), span * 1.5));
   const cropWidth = Math.min(side, width);
   const cropHeight = Math.min(side, height);
   return {
@@ -136,7 +138,10 @@ export async function saveEditInputs(dir, { original, alpha, crop, whole }, anno
       const index = (y * crop.width + x) * 4;
       guide[index + 1] = 230;
       guide[index + 2] = 166;
-      guide[index + 3] = Math.round(alpha[(y + crop.top) * width + x + crop.left] * 0.56);
+      const i = (y + crop.top) * width + x + crop.left;
+      const inside = x && y && x + 1 < crop.width && y + 1 < crop.height &&
+        alpha[i - 1] && alpha[i + 1] && alpha[i - width] && alpha[i + width];
+      guide[index + 3] = Math.round(alpha[i] * (inside ? 0.21 : 0.64));
     }
   }
   const patch = await raster().extract(crop).png().toBuffer();
@@ -147,13 +152,24 @@ export async function saveEditInputs(dir, { original, alpha, crop, whole }, anno
   if (annotations?.length) {
     const radius = Math.max(10, Math.round(Math.max(crop.width, crop.height) / 39));
     const arrows = annotations.filter(item => item.tool === 'arrow').map(({ points }) => arrowPath(points, width, height, crop, radius));
+    const placed = [];
     const markers = annotations.map(({ points, tool, angle, role }, index) => {
       if (role === 'protect') return '';
       const point = tool === 'rectangle' && !angle
         ? [Math.min(points[0][0], points[1][0]), Math.min(points[0][1], points[1][1])]
         : tool === 'arrow' ? points[1].map((value, axis) => value + (points[0][axis] - value) * .3) : points[0];
-      const x = Math.max(radius, Math.min(crop.width - radius, point[0] * width - crop.left));
-      const y = Math.max(radius, Math.min(crop.height - radius, point[1] * height - crop.top - radius * .45));
+      // Keep labels clear of small targets, including adjacent numbered details.
+      const anchorX = point[0] * width - crop.left, anchorY = point[1] * height - crop.top;
+      const choices = [[-1,-1],[1,-1],[-1,1],[1,1],[0,-2],[0,2],[-2,0],[2,0]].map(([dx,dy]) => [
+        Math.max(radius, Math.min(crop.width - radius, anchorX + dx * radius * 1.5)),
+        Math.max(radius, Math.min(crop.height - radius, anchorY + dy * radius * 1.5)),
+      ]);
+      const clear = ([x,y]) => placed.every(([a,b]) => Math.hypot(a-x,b-y) > 2 * radius + 1);
+      const [x,y] = choices.find(([x,y]) => clear([x,y]) &&
+        Math.hypot(x-anchorX,y-anchorY) > radius + 1 &&
+        !alpha[(crop.top + Math.floor(y)) * width + crop.left + Math.floor(x)]) ||
+        choices.find(clear) || choices[0];
+      placed.push([x,y]);
       return `<circle cx="${x}" cy="${y}" r="${radius}" fill="#115443" stroke="white" stroke-width="2"/><text x="${x}" y="${y + .34 * radius}" text-anchor="middle" fill="white" font-family="sans-serif" font-weight="bold" font-size="${radius * 1.25}">${index + 1}</text>`;
     });
     layers.push({ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${crop.width}" height="${crop.height}">${arrows.join('')}${markers.join('')}</svg>`) });
@@ -196,6 +212,19 @@ function edgeDistances(alpha, width, crop) {
   return distances;
 }
 
+// Limit the inward feather only where opposite edges meet. A crop edge
+// is not a mask edge. Keep the existing falloff for wide selections.
+function featherDepth(alpha, i, step, at, length) {
+  let span = 1;
+  while (span <= 2 * blendRadius && span <= at && alpha[i - span * step]) span++;
+  if (span > at || span > 2 * blendRadius) return blendRadius + 1;
+  for (let n = 1; span <= 2 * blendRadius && at + n < length; n++) {
+    if (!alpha[i + n * step]) return Math.ceil(span / 2);
+    span++;
+  }
+  return blendRadius + 1;
+}
+
 // For an isolated print on a stable surface the generator can shift the entire
 // substrate. Estimate the drift from this crop, preserving the ink and its fringe.
 // Other edits (including recolouring) must always keep their full mask.
@@ -236,7 +265,103 @@ function inkCoverage(pixels, base, width, alpha, crop) {
   return delta;
 }
 
-export async function applyLocalEdit(candidate, { original, alpha, crop, whole }, printBase) {
+// Compare the same source landmarks on a normalized grid. A weaker edge is a
+// review cue, not proof that a letter, a seam or a component has disappeared.
+function detailGrid(data, width, height, crop) {
+  const cols = Math.min(448, crop.width), rows = Math.min(448, crop.height);
+  const gray = new Uint8Array(cols * rows);
+  for (let y=0; y<rows; y++) {
+    const row = Math.min(height-1, crop.top + Math.floor((y+.5)*crop.height/rows));
+    for (let x=0; x<cols; x++) {
+      const col = Math.min(width-1, crop.left + Math.floor((x+.5)*crop.width/cols));
+      const at = (row*width+col)*4;
+      const v = (data[at]*3+data[at+1]*6+data[at+2])/10;
+      gray[y*cols+x] = 255 - (255-v)*data[at+3]/255;
+    }
+  }
+  const grid = new Uint32Array(12*12);
+  for (let y=1; y<rows-1; y++) {
+    for (let x=1; x<cols-1; x++) {
+      const i = y*cols+x;
+      const strength = Math.abs(4*gray[i]-gray[i-1]-gray[i+1]-gray[i-cols]-gray[i+cols]);
+      if (strength>28) grid[Math.floor(y*12/rows)*12+Math.floor(x*12/cols)] += Math.min(96,strength);
+    }
+  }
+  return grid;
+}
+
+export function detailPoints({original, crop}) {
+  const {width,height} = original.info;
+  if (Math.min(crop.width,crop.height)<48) return [];
+  const scores = detailGrid(original.data, width, height, crop);
+  const points = [];
+  for (const cell of Array.from(scores.keys()).sort((a,b)=>scores[b]-scores[a])) {
+    if (scores[cell]<900 || points.length>=4) break;
+    const u = (cell%12+.5)/12, v = (Math.floor(cell/12)+.5)/12;
+    if (points.some(p=>Math.hypot(p.u-u,p.v-v)<.2)) continue;
+    points.push({cell, strength:scores[cell], u, v, x:(crop.left+u*crop.width)/width, y:(crop.top+v*crop.height)/height});
+  }
+  return points;
+}
+
+export async function assessResult(image, edit, items, details = []) {
+  const raw=await decode(image).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  const {width,height}=raw.info;
+  const {width:sourceWidth,height:sourceHeight,channels}=edit.original.info;
+  const resized = width !== sourceWidth || height !== sourceHeight;
+  if (raw.info.channels !== 4 || (resized && (!edit.whole || edit.alpha || items.some(item=>item.role==='protect'))))
+    throw Error('质检发现终稿尺寸异常，请核对本单。');
+  const locked=items.some(item=>item.role==='protect')?Buffer.alloc(width*height,255):null;
+  if(locked) excludeProtected(locked,width,height,items);
+  // When a whole-image result has a different size, compare on its grid.
+  // Resample only the baseline for analysis, never the delivered file.
+  const original=resized ? await sharp(edit.original.data, {
+    raw: { width:sourceWidth, height:sourceHeight, channels },
+  }).resize(width,height,{fit:'fill'}).raw().toBuffer() : edit.original.data;
+  let changed=0, visible=0, outside=0, protectedChanges=0, protectedPixels=0;
+  for(let i=0;i<width*height;i++){
+    if(locked && !locked[i]) protectedPixels++;
+    const k=4*i;
+    let delta=0;
+    for(let j=k;j<k+4;j++) delta=Math.max(delta,Math.abs(original[j]-raw.data[j]));
+    if(!delta)continue;
+    changed++;
+    if(delta>=16)visible++;
+    if(edit.alpha && !edit.alpha[i]) outside++;
+    if(locked && !locked[i]) protectedChanges++;
+  }
+  if(outside || protectedChanges)throw Error('质检发现选区外或保护区被修改，已拦截这张终稿。');
+  if(!changed)throw Error('质检发现成图没有变化，请核对修改要求。');
+  let landmarks;
+  if (details.length) {
+    const grid = detailGrid(raw.data,width,height,edit.whole ? {left:0,top:0,width,height} : edit.crop);
+    landmarks = details.map(({cell, strength, x, y}) => ({x, y, weaker:grid[cell]<strength*.38}));
+  }
+  return {width,height,...(resized && {sourceWidth,sourceHeight}),changed,visible,landmarks,
+    outside:edit.whole?null:outside,protectedPixels,protectedChanges};
+}
+
+function chroma(data, i) {
+  return Math.max(data[i], data[i + 1], data[i + 2]) - Math.min(data[i], data[i + 1], data[i + 2]);
+}
+
+// Require evidence of a saturated colour change before protecting neutrals.
+// A pale target can be almost gray. In ambiguous cases use normal blending.
+function hasColorChange(base, pixels, alpha, crop, width) {
+  let selected = 0, changed = 0;
+  const stride = Math.max(1, Math.ceil(crop.width * crop.height / 65536));
+  for (let i = 0; i < crop.width * crop.height; i += stride) {
+    const j = (crop.top + Math.floor(i / crop.width)) * width + crop.left + i % crop.width;
+    if (alpha[j] < 128) continue;
+    selected++;
+    if (chroma(base, 4*j) < 40 || chroma(pixels, 4*i) < 40) continue;
+    if (Math.max(Math.abs(base[4*j] - pixels[4*i]), Math.abs(base[4*j+1] - pixels[4*i+1]),
+      Math.abs(base[4*j+2] - pixels[4*i+2])) >= 40) changed++;
+  }
+  return changed >= 8 && changed >= selected / 10;
+}
+
+export async function applyLocalEdit(candidate, { original, alpha, crop, whole, isolateColor }, printBase) {
   const image = decode(candidate).autoOrient().toColourspace('srgb').ensureAlpha();
   const { width, height } = original.info;
   const dimensions = await image.metadata();
@@ -245,12 +370,10 @@ export async function applyLocalEdit(candidate, { original, alpha, crop, whole }
   if (aspect < 0.82 || aspect > 1.22) {
     throw new Error('候选图比例与选区不匹配，无法对齐。请调整选区后重试。');
   }
+  if (whole) return image.png().toBuffer();
   const pixels = await image.resize(crop.width, crop.height, { fit: 'fill' }).raw().toBuffer();
-  if (whole) {
-    if (pixels.equals(original.data)) throw new Error('候选图与原图相同。');
-    return sharp(pixels, { raw: { width, height, channels: 4 } }).png().toBuffer();
-  }
   const result = Buffer.from(original.data);
+  const keepNeutrals = isolateColor && hasColorChange(original.data, pixels, alpha, crop, width);
   const coverage = printBase && inkCoverage(pixels, printBase, width, alpha, crop);
   const distances = edgeDistances(alpha, width, crop);
   let changed = false;
@@ -258,9 +381,19 @@ export async function applyLocalEdit(candidate, { original, alpha, crop, whole }
     for (let x = 0; x < crop.width; x++) {
       const index = (y + crop.top) * width + x + crop.left;
       const localIndex = y * crop.width + x;
-      const weight = alpha[index] / 255 * (distances[localIndex] / (blendRadius + 1));
-      if (!weight) continue;
+      const distance = distances[localIndex];
+      if (!distance) continue;
+      const depth = distance <= blendRadius ? Math.min(
+        featherDepth(alpha, index, 1, x + crop.left, width),
+        featherDepth(alpha, index, width, y + crop.top, height),
+      ) : blendRadius + 1;
       const target = index * 4;
+      let weight = alpha[index] / 255 * Math.min(1, distance / depth);
+      if (keepNeutrals) {
+        const spread = chroma(result, target);
+        if (spread <= 12) continue;
+        weight *= Math.min(1, (spread - 12) / 20);
+      }
       const source = localIndex * 4;
       const originalWeight = (1 - weight) * result[target + 3];
       const ink = coverage ? coverage[localIndex] / 255 : 1;
