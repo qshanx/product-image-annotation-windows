@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const version = '0.4.36';
+  const version = '0.4.37';
   $('canvasVersion').textContent = 'v' + version;
   const embedded = window.parent !== window;
   const versionButton = $('canvasVersion');
@@ -181,7 +181,93 @@
   $('sceneStart').onclick = () => sceneChoice('自动匹配');
   $('sceneStyle').onchange = e => sceneChoice(e.target.value);
 
+  // A whole coloured strip can extend beyond a rotated box. Only point it
+  // out. The user's selection and protected areas remain the authority.
+  let scopeTimer, scopeKey, scopeImage;
+  function checkScope() {
+    clearTimeout(scopeTimer);
+    const item=annotations[selected];
+    const tip=$('scopeTip'), mark=$('scopeMark');
+    const text=item && (item.text.trim() || $('taskText').value.trim());
+    const colour=view==='editor' && !busy && !composing && photo && item?.tool==='rectangle' &&
+      !isProtected(item) && !wholeImage(item) && annotations.every(a=>a===item||isProtected(a)) &&
+      !/只改|仅改|部分|一半|局部|框内|选区内|保留.*(?:条带|色带|边条)/.test(text) &&
+      /改成|改为|换成|换为|变成|替换为|改色/.test(text) &&
+      text.match(/([红橙黄绿蓝紫])色?(?:条带|色带|条纹|条|带子|边条|拉链|织带)/)?.[1];
+    const key=colour && JSON.stringify([colour,item.points,item.angle,annotations.filter(isProtected)]);
+    if (!colour || scopeKey!==key || scopeImage!==photo) tip.hidden=mark.hidden=true;
+    if (!colour) {scopeKey=scopeImage=null;return;}
+    if (scopeKey===key && scopeImage===photo) return;
+    scopeTimer=setTimeout(()=>{
+      if(view!=='editor'||!photo||!$('photo').naturalWidth || gesture || adjustment)return;
+      const box=outsideStrip(item,colour);
+      scopeKey=key;scopeImage=photo;
+      if(!box)return;
+      const [x,y,w,h]=box;
+      Object.assign(mark.style,{left:x+'%',top:y+'%',width:w+'%',height:h+'%'});
+      tip.textContent='框外还有相连的'+colour+'色，点此放大检查 ›';
+      tip.hidden=mark.hidden=false;
+    },250);
+  }
+  $('scopeTip').onmousedown=e=>e.preventDefault();
+  $('scopeTip').onclick=()=>{
+    if(gesture||adjustment||touchTransform||pan||$('scopeMark').hidden)return;
+    const box=$('scopeMark').getBoundingClientRect(),port=viewport.getBoundingClientRect();
+    zoom=Math.min(12,Math.max(zoom,3));
+    sizeImage({clientX:box.left+box.width/2,clientY:box.top+box.height/2},
+      {clientX:port.left+port.width/2,clientY:port.top+port.height/2});
+    changed(150);
+  };
+  function outsideStrip(item,colour) {
+    const scale=Math.min(1,1024/Math.max(photo.width,photo.height));
+    const el=document.createElement('canvas');
+    const w=el.width=Math.round(photo.width*scale),h=el.height=Math.round(photo.height*scale);
+    if(!w||!h)return;
+    const ctx=el.getContext('2d',{willReadFrequently:true});
+    ctx.drawImage($('photo'),0,0,w,h);
+    const src=ctx.getImageData(0,0,w,h).data;
+    ctx.clearRect(0,0,w,h);
+    drawShape(ctx,item);
+    ctx.fillStyle='#f00';
+    for (const other of annotations) if (isProtected(other)) drawShape(ctx,other);
+    const mask=ctx.getImageData(0,0,w,h).data;
+    const [from,to]={红:[340,15],橙:[18,39],黄:[40,65],绿:[75,165],蓝:[188,250],紫:[261,301]}[colour];
+    const seen=new Uint8Array(w*h),queue=new Uint32Array(w*h);
+    let tail=0, extra=0,x0=w,x1=0,y0=h,y1=0;
+    function visit(i){
+      if(seen[i])return;
+      seen[i]=1;
+      const k=i*4;
+      if(mask[k] || src[k+3]<128)return;
+      const r=src[k],g=src[k+1],b=src[k+2],hi=Math.max(r,g,b),d=hi-Math.min(r,g,b);
+      if(hi<100 || d<.55*hi)return;
+      const hue=(360+60*(hi===r?(g-b)/d:hi===g?2+(b-r)/d:4+(r-g)/d))%360;
+      if(from<=to ? hue<from||hue>to : hue<from&&hue>to)return;
+      queue[tail++]=i;
+      if(!mask[k+3]){
+        const x=i%w,y=Math.floor(i/w);
+        x0=Math.min(x,x0);x1=Math.max(x,x1);y0=Math.min(y,y0);y1=Math.max(y,y1);extra++;
+      }
+    }
+    const {cx,cy,w:rw,h:rh,angle}=frameOf(item);
+    const a=angle*Math.PI/180;
+    const radius=.5*scale*Math.min(rw*Math.abs(Math.cos(a))+rh*Math.abs(Math.sin(a)),
+      rw*Math.abs(Math.sin(a))+rh*Math.abs(Math.cos(a)));
+    const x=cx*scale,y=cy*scale;
+    for(let v=Math.max(0,Math.floor(y-radius));v<h && v<=y+radius;v++)
+      for(let u=Math.max(0,Math.floor(x-radius));u<w && u<=x+radius;u++)
+        if((u-x)**2+(v-y)**2<=radius**2 && mask[(v*w+u)*4+3])visit(v*w+u);
+    for(let j=0;j<tail;j++) {
+      const i=queue[j];
+      if(i%w)visit(i-1);if((i+1)%w)visit(i+1);
+      if(i>=w)visit(i-w);if(i+w<seen.length)visit(i+w);
+    }
+    if(extra<Math.max(18,tail*.015) || tail-extra<40 || extra>tail*.8)return;
+    return [100*x0/w,100*y0/h,100*(x1-x0+1)/w,100*(y1-y0+1)/h];
+  }
+
   function controls() {
+    checkScope();
     const start = $('primary');
     const instruction = $('taskText').value.trim();
     const missing = annotations.flatMap((item, index) => !isProtected(item) && !instruction && !item.text.trim() ? [index] : []);
@@ -304,6 +390,7 @@
   }
 
   function changed(delay = 0) {
+    checkScope();
     draftId = undefined;
     if (!embedded || view !== 'editor') return;
     ++editNumber;
@@ -2061,7 +2148,7 @@
       const text = [
         '请用 $product-image-annotation:product-image-workbench 执行商品图修改。标注单 ' + id + '。',
         '调用 read_product_image_edit 读取本单要求和裁片。已有终稿就直接展示，否则用当前对话的内置 ImageGen 生成一张候选图。',
-        '先看底图识别商品，按 detailHint 放大检查细节。把实际可见的保留项写入生图要求，按实图核对后以 detailReview 记录观察，调用 finish_product_image_edit。聊天只展示并链接该单终稿。',
+        '先读单看底图和近景，按实物带 parts 再读同一单，拿到 inspectionId 和部件清单后再生成。只换环境且同角度不透明商品传 keepProduct=true。按顺序核对候选，finish_product_image_edit 传 inspectionId 和 partResults，放大复核终稿后只展示这份终稿。',
         '确认无法完成时，调用 set_product_image_edit_status 标记 failed 并给出具体原因。',
         ...(current.references?.length ? [
           '此单共 ' + current.references.length + ' 张参考图，按 read_product_image_edit 返回的 referenced_image_paths 原样传入同一次内置 ImageGen 调用，包含底图和每张参考图。无法全部传入请报错，勿省略。',
@@ -2126,9 +2213,37 @@
     const full=recordImages.result?.startsWith('data:image/png;');
     const weak=q?.landmarks?.filter(p=>p.weaker).length;
     const prefix=full?'终稿 PNG':recordImages.result?'适屏预览 · 下载 PNG':'终稿';
+    const orderId=record.id;
+    const pending=q?.parts?.filter(p=>p.status!=='符合').length;
+    const lock=q?.protection;
+    const parts=$('partReview');
+    parts.replaceChildren();
+    if(q?.parts?.length) {
+      const intro=document.createElement('span');
+      intro.textContent='生成图核对 · 点部位放大看终稿';
+      parts.append(intro);
+      for(const [index,part] of q.parts.entries()) {
+        const row=document.createElement('button'),state=document.createElement('small');
+        row.type='button';
+        row.textContent=part.label;
+        row.title=part.fact;
+        state.textContent=part.status+' ›';
+        row.append(state);
+        row.toggleAttribute('data-check',part.status!=='符合');
+        row.disabled=!recordImages.result;
+        row.onclick=async()=>{
+          $('detailNext').hidden=false;
+          await inspectDetail(false,4,true);
+          if(detail.open && record?.id===orderId) focusDetail(index);
+        };
+        parts.append(row);
+      }
+    }
     $('qualityTitle').textContent=prefix+' '+width+' × '+height+' · '+(q?.changed==null?'暂无完整质检':!q.visible?'改动较弱，请对比':
-      weak ? weak+' 处细节建议复核' : q.outside===null?'查看质检':q.outside===0?'选区外未变':'请复核选区外');
-    $('qualityDetails').textContent=(width!==record.width||height!==record.height?'原图 '+record.width+' × '+record.height+'，按成图尺寸对比。':'')+
+      pending ? pending+' 项需复核' : weak ? weak+' 处细节建议复核' : lock?.applied?'主体内部沿用原图':lock?'原件未合成，请比对':q.parts?.length?q.parts.length+' 项部件核对' : q.outside===null?'查看质检':q.outside===0?'选区外未变':'请复核选区外');
+    $('qualityDetails').textContent=(lock?(lock.applied?
+      '主体内部沿用'+(lock.scaled?'等比例缩放后的':'')+'原图，边缘与阴影沿用场景图。':
+      lock.reason+'，保留模型回图。'):'')+(width!==record.width||height!==record.height?'原图 '+record.width+' × '+record.height+'，按成图尺寸对比。':'')+
       (q?.changed==null?'本单没有完整逐像素报告。':'变化 '+q.changed+' 像素。'+
       (q.outside===null?'':'选区外变化 '+q.outside+' 像素。')+(q.protectedPixels?'保护区变化 '+q.protectedChanges+' 像素。':''))+
       (recordImages.result&&!full?'预览已适配，下载保留终稿尺寸。':'')+(weak?'原图有 '+weak+' 处边缘变弱，可能受位置或光线影响，请点「查看细节」核对。':'请复核文字、材质和颜色。')+
@@ -2138,7 +2253,7 @@
   function renderRecord() {
     const q=record.quality;
     $('quality').hidden=record.status!=='complete';
-    $('quality').toggleAttribute('data-warning',!q || !q.visible || q.landmarks?.some(p=>p.weaker));
+    $('quality').toggleAttribute('data-warning',!q || !q.visible || q.parts?.some(p=>p.status!=='符合') || q.landmarks?.some(p=>p.weaker));
     qualityLabel();
     const [label, details] = statuses[record.status] ?? ['状态待核实', '请刷新状态。'];
     const pendingSend = record.status === 'prepared' && record.dispatchPending;
@@ -2280,19 +2395,28 @@
   }
   $('detailOpen').onclick=()=>{
     focusIndex=-1;
-    $('detailNext').hidden=!record.quality?.landmarks?.length;
+    $('detailNext').hidden=!inspectionSpots().length;
+    $('partHint').textContent='';
     $('detailNext').textContent='定位细节';
     inspectDetail(false,1,true);
   };
   $('detailSwap').onclick=()=>inspectDetail($('detailSwap').dataset.source!=='true',detailScale);
   $('detailZoom').onchange=e=>inspectDetail($('detailSwap').dataset.source==='true',Number(e.target.value));
-  $('detailNext').onclick=()=>{
-    const spots=[...record.quality.landmarks].sort((a,b)=>Number(b.weaker)-Number(a.weaker));
-    focusIndex=(focusIndex+1)%spots.length;
+  function inspectionSpots() {
+    const q=record.quality;
+    const checks=[...(q?.landmarks??[])].sort((a,b)=>Number(b.weaker)-Number(a.weaker));
+    return q?.parts?.length ? [...q.parts,...checks.filter(p=>p.weaker)] : checks;
+  }
+  function focusDetail(index) {
+    const spots=inspectionSpots();
+    if(!spots.length)return;
+    focusIndex=index%spots.length;
     const spot=spots[focusIndex];
-    $('detailNext').textContent=(spot.weaker?'复核 ':'细节 ')+(focusIndex+1)+' / '+spots.length;
+    $('detailNext').textContent='下一处 '+(focusIndex+1)+' / '+spots.length;
+    $('partHint').textContent=spot.label ? [spot.label,spot.basis>1?'参考图 '+(spot.basis-1):'',spot.fact].filter(Boolean).join(' · ') : spot.weaker ? '这里的边缘变弱，请对比原图。' : '';
     aimAt(spot.x,spot.y);
-  };
+  }
+  $('detailNext').onclick=()=>focusDetail(focusIndex+1);
   $('detailClose').onclick=()=>detail.close();
   detail.onclose=()=>{inspection++;dragDetail=null;$('detailPhoto').removeAttribute('src');};
   scrollArea.onpointerdown=e=>{
