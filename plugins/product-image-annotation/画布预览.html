@@ -464,6 +464,36 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   #toolGroup button{min-height:31px}
   #toolGroup button span{display:none}
 }
+#quality {font-size:12px;color:var(--muted);padding:5px 2px}
+#quality summary {color:inherit;cursor:pointer;font-weight:600}
+#detailOpen{position:absolute;right:8px;bottom:8px;border:1px solid var(--line);background:var(--paper);color:var(--accent);font-size:12px;min-height:30px;padding:4px 9px;border-radius:18px;z-index:2}
+#detailViewer{width:min(1150px,calc(100% - 20px));max-height:96dvh;padding:12px}
+#detailScroll{display:grid;overflow:auto;height:calc(89dvh - 84px);border-radius:8px;background:var(--stage);cursor:grab;margin:8px 0}
+#detailScroll:active{cursor:grabbing}
+#detailPhoto{max-width:none;max-height:none;width:auto;height:auto;margin:auto;user-select:none}
+#quality[data-warning]{color:var(--error)}
+#editor .reference #sceneStart,#editor .reference #sceneStyle{color:var(--accent);font-weight:600;white-space:nowrap;font-size:12px;padding:4px 7px;background:var(--active);min-height:30px;border-radius:8px;flex-shrink:0}
+#editor .reference #sceneStyle{border:1px solid var(--line);max-width:100px;color:var(--accent);background:var(--paper);cursor:pointer}
+#editor .compose-actions{container-type:inline-size}
+#editor .reference{min-width:0}
+@container (max-width:466px){
+  #editor .reference:has(#sceneStart:not([hidden]),#sceneStyle:not([hidden])) :is(#addReference,#reusePrompt,#prompts) span{display:none}
+  #editor .reference:has(#sceneStart:not([hidden]),#sceneStyle:not([hidden])) :is(#addReference,#reusePrompt,#prompts){padding-inline:3px;min-width:28px;justify-content:center}
+}
+@container (max-width:300px){
+  #editor .reference:has(#sceneStart:not([hidden]),#sceneStyle:not([hidden])){gap:1px}
+  #editor .reference #sceneStart svg{display:none}
+  #editor .reference #sceneStart,#editor .reference #sceneStyle{max-width:78px;padding-inline:3px}
+  #editor #primary{padding-inline:7px}
+}
+#detailScroll{position:relative;height:calc(86dvh - 105px);min-height:115px;overscroll-behavior:contain}
+#detailViewer .detailTools{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}
+#detailViewer .detailTools>*{font:inherit;font-size:13px;color:var(--accent);border-radius:8px;border:1px solid var(--line);padding:5px 9px;min-height:32px;background:var(--paper);cursor:pointer}
+#detailViewer .detailTools #detailNext{margin-left:auto}
+#detailViewer .dialog-head{display:flex;align-items:center;justify-content:space-between;gap:4px}
+#detailHeading{font-size:15px;margin:0}
+#detailPhoto{display:block;flex:none;height:auto}
+#qualityDetails{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -576,6 +606,10 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
           </div>
           <div class="compose-actions">
             <div class="reference">
+              <button type="button" id="sceneStart" title="按实物品类匹配场景，可补充要求后发送" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><circle cx="15.7" cy="9.2" r="1.8"/><path d="m3 17 6-7 6 7 3-3 3 3"/></svg>智能场景</button>
+              <select id="sceneStyle" title="切换场景或退出智能场景" aria-label="切换场景" hidden>
+                <option>自动匹配</option><option>办公桌面</option><option>户外露营</option><option>城市通勤</option><option>居家日常</option><option>自定义</option><option value="">退出场景</option>
+              </select>
               <button id="addReference" aria-label="添加参考图" type="button" title="添加参考图，也可以直接粘贴，最多 4 张"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v7M3 15V5a2 2 0 0 1 2-2M3 15l5-5 5 5 3-3M3 15v4a2 2 0 0 0 2 2h7M14 8h.1M18 15v7m-3.5-3.5h7"/></svg><span id="referenceLabel">参考图</span></button>
               <button id="prompts" title="常用提示词（空白输入框按 /）" aria-label="常用提示词" type="button" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/></svg><span>常用提示词</span></button>
               <button type="button" id="reusePrompt" aria-label="沿用上次要求" hidden><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a8.5 8.5 0 1 1 2 7M4 5v6h6M12 7.5V12l3 2"/></svg><span>沿用上次</span></button>
@@ -615,12 +649,14 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
       <button type="button" data-export="source" hidden>查看原件</button>
       <button type="button" data-export="host" hidden>通过 Codex 下载</button>
     </div>
+    <details id="quality" hidden><summary id="qualityTitle"></summary><span id="qualityDetails"></span></details>
     <div class="run-head" id="runHead">
       <div><span id="runStatus" class="status-pill" role="status"></span><p id="runDetail" class="notice"></p></div>
     </div>
     <div class="layout">
       <div class="board">
         <div class="run-image" id="runImage">
+          <button type="button" id="detailOpen" hidden>查看细节</button>
           <div class="run-sheet" id="runSheet">
             <img id="runPhoto" alt="本单原图" draggable="false">
             <div id="runOverlay" hidden><canvas id="runCanvas"></canvas><div id="runMarkers" class="markers"></div></div>
@@ -709,6 +745,16 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   <h2 id="replaceTitle">换一张图片</h2>
   <p class="notice">当前对话有一份未发送的草稿。换图会替换这份草稿。</p>
   <form method="dialog" class="dialog-actions"><button value="cancel" autofocus>保留当前图</button><button class="primary" value="replace">换图</button></form>
+</dialog>
+<dialog id="detailViewer" aria-labelledby="detailHeading">
+  <div class="dialog-head"><h2 id="detailHeading">查看细节</h2><button id="detailClose" aria-label="关闭细节">×</button></div>
+  <div class="detailTools">
+    <button type="button" id="detailSwap">看原图</button>
+    <select id="detailZoom" aria-label="细节缩放"><option value="1">100%</option><option value="2">200%</option><option value="4">400%</option></select>
+    <button type="button" id="detailNext" hidden>定位细节</button>
+  </div>
+  <div id="detailScroll" tabindex="0" aria-label="拖动或用方向键查看细节"><img id="detailPhoto" alt="成图细节" draggable="false"></div>
+  <p class="small">拖动查看 · 按 Esc 返回</p>
 </dialog>
 <script src="./annotation.js" defer></script>
 </body>
