@@ -302,6 +302,37 @@ async function verify() {
     console.log('Read saved PNG, checking second copy');const duplicate=(await tool(host,threadId,'export_product_image_final',{id,action:'save'})).structuredContent;
     assert.notEqual(duplicate.path,copied);assert((await fs.readFile(duplicate.path)).equals(final));
     console.log('PASS two saved PNGs, no overwrite, same bytes');
+    {
+    const U=path.join(process.env.CODEX_HOME,'plugins','cache',catalog,plugin,currentVersion);
+    const rect={width:400,height:400,channels:4};
+
+     const {protectScene}=await import(require('node:url').pathToFileURL(path.join(U,'product-detail.mjs')).href);
+     let faults=0;
+     for(const bg of [232,233,234,235,236,248,255]){
+       const src=Buffer.alloc(4*160000),dst=Buffer.alloc(4*160000);
+       for(let i=0;i<160000;i++){
+         const x=i%400,y=Math.trunc(i/400),inItem=x>=95&&x<305&&y>=66&&y<334;
+         const hole=x>=188&&x<212&&y>=188&&y<212;
+         const metal=x>=188&&x<212&&y>=130&&y<154;
+         for(let c=0;c<3;c++){
+           src[i*4+c]=!inItem||hole?bg:metal?205:35;
+           dst[i*4+c]=!inItem?195:hole?200:metal?191:42;
+         }
+         src[i*4+3]=dst[i*4+3]=255;
+       }
+       const other=await sharp(dst,{raw:rect}).png().toBuffer();
+       const r=await protectScene({info:rect,data:src},other,true);
+       const b=await sharp(r.image).ensureAlpha().raw().toBuffer();
+       let count=0;
+       for(let y=188;y<212;y++)for(let x=188;x<212;x++)if(b[(400*y+x)*4]!==200)count++;
+       const metal=b[(400*142+200)*4],inside=b[(400*120+120)*4];
+       console.log({bg,applied:r.protection.applied,changedInHole:count,metal,inside});
+       if(count || metal!==205 || inside!==35 || !r.protection.applied)faults++;
+     }
+    assert.equal(faults,0);
+    console.log('PASS 7 studio backgrounds retain fittings and clear opening');
+    }
+
     const raw=await sharp(final).removeAlpha().raw().toBuffer();assert.equal(raw[0],21);assert.equal(raw[(512*256+256)*3+1],163);
     await show();await el('historyButton:enabled').waitFor();await sleep(1000);
     if(!await el('download').isVisible()){await el('historyButton').click();await el('historyList button').filter({hasText:'改为绿色，保留框外'}).click()}

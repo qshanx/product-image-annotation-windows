@@ -33,7 +33,7 @@ jobs:
           $env:NODE_PATH = "$env:RUNNER_TEMP\browser\node_modules"
           $zip = Join-Path $env:RUNNER_TEMP 'release.zip'
           Invoke-WebRequest 'https://github.com/qshanx/product-image-annotation-windows/releases/download/v0.4.37/Product-Image-Annotation-Windows-x64.zip' -OutFile $zip
-          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '0b7c0e966195738eb0fba495275171fcc695f3aa3ac0d405b2322a49bb3d8f99') { throw 'Windows ZIP digest mismatch' }
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '76cd3609879ebb10107b59c89ce1a11ec12d3cb5a7d4b69bfaa485907b48548e') { throw 'Windows ZIP digest mismatch' }
           Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\release"
           $env:RELEASE_PATH = "$env:RUNNER_TEMP\release\Product-Image-Annotation-Windows-x64"
           $env:ORIGINAL_PATH = $env:Path
