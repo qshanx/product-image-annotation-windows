@@ -78,28 +78,34 @@ body[data-drag] :is(.empty,.viewport){outline:2px solid var(--ring);outline-offs
 .board-controls .hint{flex:1 1 120px;color:var(--muted);font-size:12px;padding-left:1px;min-width:0}
 .size-slot:empty,.size-slot:has(.size[hidden]){display:none}
 #noteSize .size{min-height:31px}
-#noteSize .size input{width:100%;max-width:170px}
 .inspector{min-width:0;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--shelf)}
 #sharedSummary,#runInstruction{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
 #sharedSummary{display:block;width:100%;text-align:left;background:var(--active);padding:5px 8px;font-size:12px;color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:30px}
 #runInstruction{margin-bottom:10px}
 #editor .inspector{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 6px;align-items:center}
-.note-nav{display:flex;gap:5px;align-items:center;flex-wrap:wrap;min-width:0}
-.note-nav button{min-height:30px;padding:2px 5px;color:var(--accent);font-size:12px;font-weight:600}
-#summaryToggle{border-color:var(--line);background:var(--paper)}
-#summaryToggle span+span{display:inline-block}
-#summaryToggle[aria-expanded=true] span+span{transform:rotate(180deg)}
-#missingNote,#inputHint[data-required]{color:var(--muted)}
-#missingNote{text-decoration:underline;text-underline-offset:3px}
+.note-nav{display:flex;align-items:center;gap:3px;font-variant-numeric:tabular-nums;min-width:0}
+.note-nav button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:32px;min-width:32px;padding:3px 7px;color:var(--muted);font-size:12px;font-weight:520}
+#summaryToggle,#returnNote{color:var(--accent);background:var(--active);font-weight:620}
+#summaryToggle svg,#missingNote svg{width:13px;height:13px}
+#summaryToggle[aria-expanded=true] svg{transform:rotate(180deg)}
+#adjustNote[aria-expanded=true]{color:var(--accent);background:var(--active)}
+#missingNote{gap:1px}
+#doneNote{gap:0}
+#remaining{white-space:nowrap}
+#noteNav[data-protected] #summaryToggle{background:#fff1d9;color:#833800}
+#noteNav[data-selected] #noteCount::before{content:"批注 ";font-weight:520}
+#editor .note-nav #summaryToggle{padding-inline:9px}
+#noteNav[data-selected] #summaryToggle{font-size:13px}
+#noteNav #missingNote:hover{color:var(--accent)}
+#noteNav #missingNote:focus-visible{outline-offset:-1px}
+#inputHint[data-required]{color:var(--muted)}
 #inputHint:empty{display:none}
 #composer,#notePanel,#sharedSummary,#notes{grid-column:1/-1;min-width:0}
 #composer label{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
 textarea,input[type=text]{border:1px solid var(--line);border-radius:7px;background:var(--paper);padding:7px 8px;width:100%;min-width:0}
-#notePanel{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
-#angleField{flex-basis:100%}
-.note-actions{display:flex;align-items:center;gap:2px;flex-wrap:wrap;margin-left:auto}
-.note-actions button{font-size:12px;min-height:30px;padding:3px 6px;color:var(--muted)}
-.note-actions .done{color:var(--accent);font-weight:550}
+#angleField{width:100%;padding:3px 5px}
+.note-actions{display:flex;gap:4px;flex-wrap:wrap}
+.note-actions button{min-height:32px;padding:4px 8px;font-size:13px}
 #notes,#runNotes{list-style:none;margin:0;padding:0;max-height:154px;overflow:auto;scrollbar-width:thin}
 #notes button,#runNotes button{display:flex;align-items:center;gap:8px;width:100%;padding:6px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
 #notes button[data-missing]{color:var(--muted)}
@@ -110,7 +116,6 @@ textarea,input[type=text]{border:1px solid var(--line);border-radius:7px;backgro
   #editor .layout{grid-template-columns:minmax(0,1fr) 264px}
 }
 #moveBrush[aria-pressed=true]{color:var(--accent)}
-.note-actions .done:hover{border-color:var(--ring)}
 .reference{border-top:1px solid var(--line);padding-top:6px;margin-top:10px}
 .reference-list{display:flex;grid-column:1/-1;align-items:center;gap:5px;min-width:0}
 .reference-list button{display:flex;align-items:center;gap:4px;padding:3px;min-width:0;max-width:126px;flex:1 1 0;font-size:12px;border-color:var(--line);background:var(--shelf)}
@@ -170,33 +175,22 @@ dialog::backdrop{background:#10251e72}
   .board-controls{min-height:34px;padding:0;gap:4px}
   .board-controls .hint{flex:1 1 100px}
   .zoom-controls button{min-height:32px;padding:3px 5px;min-width:30px}
-  #editor .inspector{position:relative}
-  #notes{position:absolute;bottom:calc(100% + 4px);left:0;width:min(340px,100%);background:var(--paper);box-shadow:0 6px 24px #17251e21;border:1px solid var(--line);border-radius:12px;padding:4px;max-height:min(124px,25dvh);z-index:2}
-  #notes button{min-height:34px;padding:5px}
-  #notes button span+span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #editor .inspector{border:0;background:var(--paper);padding:0}
-  #noteSize{flex:1}
-  #noteSize input{width:60px;min-width:26px}
 }
 @media(max-width:420px){
   h1{font-size:14px;white-space:nowrap}
-  .angle,.note-actions{gap:3px}
-  .note-nav{gap:2px}
-  .note-nav button{padding-inline:3px}
-  .note-actions button{padding-inline:4px}
-  #noteSize .size input{min-width:24px;width:60px}
+  .angle{gap:3px}
 }
 @media(pointer:coarse){
   button,.toolbar button{min-height:44px;min-width:44px}
   .marker,.handle{min-width:0;min-height:0}
   .marker::before,.handle::before{content:"";position:absolute;inset:-8px}
-  #notePanel textarea{font-size:16px}
 }
 #peek,#removeNote,#jobDetails button{font-size:12px;padding:3px 6px;min-height:30px;color:var(--muted)}
 .viewport[data-protecting] :is(.marker,.handle){pointer-events:none}
 #peek{user-select:none;touch-action:none;color:var(--accent);font-weight:550}
 #peek:active{background:var(--active)}
-#removeNote{margin-right:10px}
+#removeNote{border-top:1px solid var(--line);border-radius:0;text-align:left;margin-top:4px;padding:7px 8px 4px;width:100%;font-size:13px}
 #removeNote:hover{color:var(--error)}
 #toggleRole{color:var(--accent);font-weight:550}
 #lens{position:fixed;z-index:6;border:2px solid white;border-radius:50%;box-shadow:0 0 0 1px #152b2a60,0 4px 14px #152b2a45;pointer-events:none;background:var(--paper)}
@@ -233,8 +227,10 @@ button[data-tool=protect][aria-pressed=true],#toggleRole[aria-pressed=true]{back
 #promptList button span{display:block;text-overflow:ellipsis;overflow:hidden;font-weight:400}
 #promptEditor label{display:block;margin:10px 0}
 #promptEditor :is(input,textarea){display:block;margin-top:4px}
+#promptBody{field-sizing:content;min-height:min(7em,24dvh);max-height:36dvh}
 #promptEditor .dialog-actions{justify-content:flex-end}
 #deletePrompt{margin-right:auto;color:var(--error)}
+#resetPrompt{margin-right:auto;color:var(--accent)}
 #promptFeedback:empty{display:none}
 #exportTools{display:flex;align-items:center}
 #exportMenu{margin:0;position:fixed;inset:auto 10px auto auto;top:55px;min-width:150px;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 32px #14271f20;background:var(--paper);padding:5px}
@@ -318,7 +314,10 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 }
 /* Keep version checks distinct from draft status. */
 .top #canvasVersion{padding:0;gap:2px;min-width:0;border:0}
-#canvasVersion[data-update]::after{content:"↑";font-size:13px;color:var(--accent);background:var(--active);border-radius:50%;width:17px;line-height:17px}
+#canvasVersion[data-update]::after{content:"↑";font-size:16px;color:var(--accent);background:var(--active);border-radius:50%;width:24px;line-height:24px}
+#canvasVersion[data-update]:hover::after{background:var(--accent);color:var(--on-accent)}
+#updateResult:not(:empty){position:fixed;z-index:4;top:60px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);padding:8px 14px;border-radius:12px;background:var(--accent);color:var(--on-accent);font-size:13px;pointer-events:none}
+@media(max-width:599px){#updateResult:not(:empty){top:96px}}
 #versionPanel{position:fixed;inset:49px auto auto 8px;margin:0;width:min(290px,100vw - 16px);padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink);box-shadow:0 6px 24px #17251e21}
 #versionPanel p{font-size:13px;margin:6px 0;line-height:1.5}
 #versionPanel button{margin-top:6px;font-size:13px;color:var(--accent);background:var(--active)}
@@ -333,7 +332,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 .compose-actions{justify-content:space-between;padding-top:6px}
 #editor .reference{flex-wrap:nowrap;margin:0;padding:0;border:0}
 #editor .reference button:hover:enabled,#peek:hover:enabled{color:var(--accent)}
-#editor #primary{min-height:33px;border:0;border-radius:18px;padding:5px 12px;color:var(--on-accent);font-size:13px;font-weight:600}
+#editor #primary{min-height:33px;border:0;border-radius:10px;padding:5px 12px;color:var(--on-accent);font-size:13px;font-weight:600}
 #editor #primary:disabled{background:var(--stage);color:var(--muted);opacity:1}
 #referenceCard{margin:0 0 7px;gap:6px}
 #referenceCard button{border-radius:9px;background:var(--shelf)}
@@ -368,25 +367,23 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   #editor #primary{padding-inline:9px;font-size:12px}
   #editor #primary svg{display:none}
 }
-/* One set of tools, docked outside the image. */
-#editBoard{display:grid;grid-template-columns:48px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:0 9px}
-#editBoard .viewport{grid-column:2;grid-row:1}
-#viewTools{grid-column:1/-1;grid-row:2}
-#toolGroup{background:var(--paper);border:1px solid var(--line);box-shadow:0 2px 6px #18362c0b;border-radius:13px;padding:4px;gap:3px}
-#editBoard #toolGroup{grid-area:1/1;align-self:center;flex-direction:column;max-height:100%;overflow-y:auto;scrollbar-width:thin}
-#toolGroup button{display:flex;align-items:center;justify-content:center;position:relative;min-width:0;width:100%;border-radius:8px;flex-direction:column;gap:3px;min-height:46px;padding:4px 0;font-size:11px;line-height:1.25}
+/* Keep the image full width and fit the tools above it. */
+#editBoard{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+#editTools{flex:1;min-width:0;container-type:inline-size}
+#toolGroup{flex:1;max-width:420px;gap:2px;padding:2px;background:var(--shelf);border-radius:10px}
+#toolGroup button{flex:1;min-width:0;min-height:32px;padding:2px 0;gap:4px;font-size:12px;line-height:1.25}
+#toolGroup svg{width:16px;height:16px}
+@container (max-width:465px){#toolGroup svg{display:none}}
 #toolGroup button[aria-pressed=true]{box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 16%,transparent)}
 #toolGroup button:focus-visible{outline-offset:-2px}
 #toolGroup button:disabled{opacity:.45}
-#editTools{margin:0 auto 0 0}
 .edit-actions{gap:1px}
-#editor #composer{border-radius:14px;padding:8px 9px}
-#editor #composer textarea{font-size:14px;padding:1px 3px;min-height:26px;max-height:min(96px,14dvh)}
+#editor #composer{border-radius:14px;padding:9px 10px}
+#editor #composer textarea{font-size:14px;padding:2px 4px;min-height:26px;max-height:min(96px,14dvh)}
 #editor .compose-actions{padding-top:5px}
 #editor .reference button{font-weight:500;gap:4px;padding:3px 5px;color:var(--muted)}
-#editor #reusePrompt{color:var(--accent)}
 #editor .reference button:focus-visible{outline-offset:-1px}
-#editor .reference{gap:2px}
+#editor .reference{gap:5px}
 #promptSearch{margin:0 0 8px;padding:8px 10px}
 #promptList:not(:empty):not(:has(>div:not([hidden])))::after{content:"没有匹配的要求";display:block;text-align:center;padding:12px;color:var(--muted)}
 #promptList button[data-use] .small{white-space:nowrap;max-width:100%}
@@ -403,9 +400,20 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 #peek{gap:4px}
 #sizeField{min-height:30px}
 #editor #sizeField input{max-width:100px}
-#editor #notePanel{min-height:30px}
+#notes,#notePanel{--panel-width:min(320px,100vw - 16px);margin:0;width:var(--panel-width);padding:6px;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 24px #17251e24;overflow:auto;overscroll-behavior:contain}
+#notePanel{--panel-width:min(236px,100vw - 16px)}
+#notes button span+span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#notes button[aria-pressed=true]{color:var(--accent);border-color:transparent}
+#notes button[data-missing] .num{background:transparent;border:1px solid var(--line)}
+#noteSize .size{justify-content:space-between;padding:4px 8px}
+#editor #noteSize input{max-width:124px;min-width:0;flex:1}
+#editor #viewTools{min-height:42px;padding:5px 0}
+#editor #viewTools .hint{margin:0;text-align:left}
+#editor .note-nav{flex-wrap:wrap}
+#editor #viewTools .hint:has(+ #canvasSize .size:not([hidden])){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+
 #editor .inspector{align-content:start}
-#editor #inputHint:not([data-required]){position:absolute;clip-path:inset(50%);width:1px;overflow:hidden}
+#editor #inputHint{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
 #editBoard .hint{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 @media(min-width:821px){
   #editor .layout{grid-template-columns:minmax(0,1fr) clamp(270px,32vw,360px)}
@@ -418,60 +426,174 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 }
 @media(max-width:820px){
   #editor .inspector{gap:4px}
-  #editor .inspector:has(#notePanel:not([hidden])) #contextBar{display:none}
-  #contextBar{display:flex;align-items:center;justify-content:space-between;min-width:0;height:30px;gap:5px;color:var(--muted);font-size:12px;padding:0 4px}
-  #contextBar .hint{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-  #notePanel{grid-row:1}
-  #notePanel .note-actions{margin-left:auto}
-  #editor #notePanel:has(#noteSize .size:not([hidden])) #noteSize input{width:60px}
-  #editor #notePanel:has(#noteSize .size:not([hidden])) #removeNote{margin-right:0}
-  #editor .note-nav{grid-row:2}
-  #editor #notePanel{gap:2px}
-  #editor .note-actions button{padding-inline:5px}
-  #editor .board-controls{border-bottom:1px solid var(--line)}
-  #editor #canvasSize:has(.size:not([hidden])){flex:none}
+  #editor #viewTools .note-nav{flex-wrap:nowrap;flex-shrink:0}
+  #editor #viewTools:has(.note-nav button:not([hidden])) .hint{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  #editor #viewTools .zoom-controls{margin-left:0}
+  #editor #peek{margin-left:auto}
+  #editor #canvasSize{margin-right:auto}
 }
-@media(min-width:821px){#contextBar{display:none}}
+@media(max-width:540px){
+  #editor .note-nav #summaryToggle{padding-inline:5px}
+  #noteNav[data-selected] #noteCount::before{content:none}
+  #editor #peek span,#noteNav[data-multi] #adjustNote span{display:none}
+  #editor .note-nav{gap:1px}
+  #editor .note-nav button{padding-inline:4px}
+  #editor .reference{gap:1px}
+  #editor #viewTools .hint{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  #editor #canvasSize:has(.size:not([hidden])){flex:1;min-width:0}
+  #editor #canvasSize .size input{min-width:0;flex:1}
+  #editor #canvasSize .size span{white-space:nowrap}
+  #editor #viewTools .zoom-controls button{min-width:28px;padding-inline:3px}
+}
+@media(max-width:599px){
+  header.top:has(#editTools:not([hidden])){flex-wrap:wrap;row-gap:4px}
+  #editTools{display:contents}
+  #toolGroup{order:1;flex-basis:100%;max-width:none}
+  #editActions{padding:0;border:0}
+  #editActions button{min-width:29px;padding:0}
+}
+@media(max-width:359px){#toolGroup svg{display:none}}
 @media(max-width:539px){
-  #editBoard{display:flex;flex-direction:column}
-  #editTools{flex:1;min-width:0;margin:0}
-  #toolGroup{width:100%;box-shadow:none;padding:1px;border:0;background:var(--shelf);gap:0;border-radius:9px}
-  #toolGroup button{flex:1;min-height:34px;min-width:0;padding:0}
-  #toolGroup button span{position:absolute;clip-path:inset(50%);width:1px;overflow:hidden}
-  #editActions{border:0;padding:0}
-  #viewTools{justify-content:space-between}
-  #viewTools .zoom-controls{margin-left:0}
-  #editActions button{padding:0;min-width:32px;min-height:30px;color:var(--muted)}
   #editor .board-controls{padding:1px 0}
   .top #newImage{padding-inline:5px}
   #editor .reference:has(#reusePrompt:not([hidden])) #prompts span{position:absolute;clip-path:inset(50%);width:1px;overflow:hidden}
   #editor .reference:has(#reusePrompt:not([hidden])) #prompts{min-width:30px;justify-content:center}
 }
 @media(max-width:425px){
-  #editTools{gap:0}
   #editor #referenceCard select{font-size:11px}
   #editor .reference:has(#reusePrompt:not([hidden])) #referenceLabel{display:none}
   #editor .reference:has(#reusePrompt:not([hidden])) #addReference{min-width:30px;justify-content:center}
 }
+@media(max-width:389px){
+  #doneDetail,#missingNote svg{display:none}
+  #editor #viewTools .note-nav button{padding-inline:2px}
+  #editor #viewTools #summaryToggle{gap:1px;padding-inline:4px}
+  #editor #viewTools #noteCount{font-size:12px;word-spacing:-2px}
+  #editor #viewTools #missingNote{padding-inline:3px}
+  #editor #viewTools:has(#noteNav[data-multi]) #sizeLabel{position:absolute;clip-path:inset(50%);width:1px;overflow:hidden}
+  #editor #viewTools{gap:1px}
+  #editor #peek{min-width:30px;padding-inline:3px}
+  #editor #viewTools .zoom-controls button{padding-inline:2px;min-width:26px}
+}
 @media(max-width:374px){
-  #peek span{display:none}
-  #peek{min-width:32px}
   #referenceCard .ref-chip{flex-direction:column;gap:0}
   #referenceCard .ref-chip select{width:100%;flex:none;height:24px}
-  #toolGroup button svg{width:16px;height:16px}
 }
-@media(max-height:505px) and (min-width:540px){
-  #toolGroup button{min-height:31px}
-  #toolGroup button span{display:none}
+@media(min-width:821px){
+  #noteNav[data-selected] #noteCount::before{content:none}
+  #adjustNote span{display:none}
 }
+@media(pointer:coarse){
+  #editor #composer textarea{font-size:16px}
+}
+#batch {width:min(530px,calc(100% - 20px));padding:16px}
+#batchGrid,#batchHistory {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#batchHistory {grid-template-columns:repeat(4,minmax(0,1fr));max-height:160px;overflow:auto;margin-bottom:12px}
+#batchHistory img {width:100%;height:64px;object-fit:contain}
+#batchHistory button {padding:2px}
+#batchHistory button[aria-pressed=true]{border-color:var(--ring);background:var(--active)}
+#batchGrid figure {margin:0;min-width:0;position:relative}
+#batchGrid canvas {width:100%;aspect-ratio:1;display:block;cursor:crosshair;border-radius:10px;background:var(--shelf);outline:1px solid var(--line)}
+#batchGrid figcaption,.batchActions,#batchBar {display:flex;align-items:center;gap:4px;justify-content:space-between}
+#batchGrid figcaption button,#batchBar button,.batchActions button:not(.primary) {color:var(--accent);font-size:12px;padding:4px 7px;min-height:32px}
+#batchGrid figcaption button[aria-pressed=true],#batchBar [aria-current=true]{background:var(--active);font-weight:600}
+#batchGrid .removeBatch{position:absolute;right:3px;top:3px;padding:0;min-height:26px;width:26px;background:var(--paper);border:1px solid var(--line);border-radius:50%}
+#batchText{width:100%;margin-top:6px;resize:vertical}
+.batchActions {margin:9px 0;flex-wrap:wrap}
+#batchHint {flex:1;min-width:90px}
+#batchHint[data-error],#quality[data-warning]{color:var(--error)}
+#batchBar {justify-content:flex-start;overflow:auto;white-space:nowrap;margin:4px 0}
 #quality {font-size:12px;color:var(--muted);padding:5px 2px}
 #quality summary {color:inherit;cursor:pointer;font-weight:600}
+.importActions{display:flex;align-items:center;justify-content:center;gap:10px;margin:12px auto}
+.importActions button{color:var(--accent);margin:0}
+#vector{width:min(580px,calc(100% - 16px));max-height:96dvh;padding:14px 18px;overflow:auto}
+#vector h2{font-size:17px}
+#vector button{min-height:34px;line-height:1.3}
+#vector #vecPick{min-height:clamp(210px,48dvh,400px)}
+#vector #vecClose{font:22px/1 sans-serif;color:var(--muted)}
+#vector .dialog-head{margin:0 0 10px}
+.vecRow{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap}
+#vecTabs{background:var(--shelf);padding:3px;border-radius:10px;display:flex}
+#vecTabs button,#vecZoom,#vecChange{font-size:13px;padding:5px 11px}
+#vecStage{position:relative;height:clamp(165px,44dvh,400px);background:repeating-conic-gradient(#f2f4f4 0 25%,white 0 50%) 0 / 18px 18px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:10px;margin:10px 0 4px}
+#vecImg{display:block;width:100%;height:100%;object-fit:contain;max-width:none}
+#vecStage[data-large] img{width:400%;height:400%;cursor:grab;touch-action:none}
+#vecStage[data-large] img:active{cursor:grabbing}
+#vecGroups{justify-content:flex-start;gap:6px;margin:4px 0 7px}
+#vecGroups:empty{display:none}
+#vecGroups button{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-color:var(--line);font-size:13px;font-weight:600;color:var(--ink)}
+#vecGroups button[data-merged]{background:var(--active);color:var(--accent)}
+#vecGroups button span{width:16px;height:16px;border:1px solid #80808050;border-radius:5px}
+#vecColors{justify-content:flex-start;gap:6px;margin:5px 0 10px}
+#vecColors label{display:inline-flex;align-items:center;gap:5px;color:var(--ink);font:12px ui-monospace,monospace;cursor:pointer;padding:4px 6px;border:1px solid var(--line);border-radius:7px}
+#vecColors input{cursor:pointer;width:22px;height:22px;padding:0;border:none;background:none}
+#vecColors input::-webkit-color-swatch-wrapper{padding:0}
+#vecColors input::-webkit-color-swatch{border:1px solid #80808050;border-radius:5px}
+#vecColors button{font-size:12px;padding:4px}
+#vecCheck{line-height:1.5;flex:1;min-width:min(100%,154px)}
+#vecStage[data-sample] img{cursor:crosshair}
+#vecRing{position:absolute;width:28px;height:28px;border:2px solid #be480c;box-shadow:0 0 0 2px white,inset 0 0 0 1px white;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none}
+#vecInspect,#vecSample{font-size:13px;padding:4px 8px;color:var(--accent);font-weight:600}
+#vecSample[aria-pressed=true],#vecColors label[data-locked]{outline:1px solid var(--accent);border-radius:6px}
+.vecBottom{margin-top:13px;border-top:1px solid var(--line);padding-top:12px}
+.vecBottom label{color:var(--muted);font-size:13px}
+#vecFormat{margin-left:4px;background:var(--paper);border:1px solid var(--line);border-radius:7px;color:var(--ink);padding:7px 10px;font-size:14px}
+#vector #vecSave{min-height:38px}
+#vecMsg:not(:empty){padding:9px 0 2px;overflow-wrap:anywhere;color:var(--accent);user-select:text}
+#vecCheck[data-warning],#vecMsg[data-error]{color:var(--error)}
+@media(max-width:430px){#vector{padding:10px}#vecTabs button,#vecZoom{padding-inline:7px}#vecColors label{font-size:11px}}
+
+#toolGroup {max-width:496px}
+@container (max-width:510px){#toolGroup svg{display:none}}
+@media(max-width:400px){#toolGroup button{font-size:11px}}
+#editor #quickFocus,#editor #quickSplit{color:var(--accent);font-weight:600}
+#editor #quickSplit{background:var(--shelf)}
+#editor #quickSplit:hover,#editor #quickFocus:hover{background:var(--active)}
+#batchBar [data-opening]{background:var(--shelf);outline:1px dashed var(--ring);outline-offset:-2px}
+#run[aria-busy=true] #runImage{cursor:progress}
+@media(max-width:600px){#noteNav[data-multi] #quickFocus span{display:none}}
+@media(max-width:460px){#noteNav #quickFocus span{display:none}}
+@media(max-width:425px){#noteNav[data-multi] #quickFocus{display:none}}
+#colorSplit{width:min(470px,calc(100% - 20px));padding:16px;max-height:93dvh;overscroll-behavior:contain}
+#colorSplit[open]{display:flex;flex-direction:column}
+#splitBody{min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 4px;scrollbar-width:thin}
+#colorSplit .dialog-head,#colorSplit .batchActions{flex:none}
+.split-info{display:flex;align-items:center;gap:6px;min-height:32px}
+#splitHint{flex:1}
+#splitUndo{min-height:30px;padding:3px 7px;color:var(--accent);font-size:12px;font-weight:600}
+#splitNames div[data-active]{background:var(--active);border-color:var(--ring)}
+#splitNames div:focus-within input{outline:none}
+#splitNames div:focus-within{outline:2px solid var(--ring);outline-offset:1px}
+#splitMarks button[data-active]{outline:2px solid var(--accent);outline-offset:2px;z-index:1}
+#splitNames span{font-variant-numeric:tabular-nums}
+#splitMarks button{font-size:12px;font-weight:650;touch-action:manipulation}
+#splitNames div{min-width:0}
+#colorSplit #splitNames div:has([aria-invalid=true]){border-color:var(--error)}
+#colorSplit #splitNames button:focus-visible{outline-offset:-3px}
+#splitCount{font-variant-numeric:tabular-nums}
+@media(max-width:375px){#colorSplit{padding:12px}#splitNames input{padding-inline:4px}}
+
+#splitStage{position:relative;margin:10px auto 14px}
+#splitPhoto{display:block;width:100%;height:100%;border-radius:10px;outline:1px solid var(--line);cursor:crosshair}
+#splitMarks button{position:absolute;transform:translate(-50%,-50%);background:var(--accent);color:var(--on-accent);border-radius:50%;border:2px solid var(--paper);width:26px;min-height:26px;padding:0;box-shadow:0 1px 4px #0003}
+#splitNames{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));gap:6px;margin:10px 0}
+#splitNames div{display:flex;align-items:center;gap:3px;background:var(--shelf);border:1px solid var(--line);border-radius:10px;padding-left:8px}
+#splitNames span{border-bottom:4px solid;width:17px;font-size:12px;text-align:center}
+#splitNames input{width:100%;min-width:0;background:transparent;color:var(--ink);border:0;padding:7px;font:inherit}
+#splitNames div:has([aria-invalid=true]){border-color:var(--error)}
+#runImage{position:relative}
 #detailOpen{position:absolute;right:8px;bottom:8px;border:1px solid var(--line);background:var(--paper);color:var(--accent);font-size:12px;min-height:30px;padding:4px 9px;border-radius:18px;z-index:2}
 #detailViewer{width:min(1150px,calc(100% - 20px));max-height:96dvh;padding:12px}
 #detailScroll{display:grid;overflow:auto;height:calc(89dvh - 84px);border-radius:8px;background:var(--stage);cursor:grab;margin:8px 0}
 #detailScroll:active{cursor:grabbing}
 #detailPhoto{max-width:none;max-height:none;width:auto;height:auto;margin:auto;user-select:none}
-#quality[data-warning]{color:var(--error)}
+#splitNames button{color:var(--muted);font-size:17px;padding:2px 9px}
+#splitText{width:100%;margin-top:6px}
+#splitRules summary{cursor:pointer;color:var(--accent);font-size:13px;padding:5px 0}
+#colorSplit .batchActions{border-top:1px solid var(--line);padding-top:12px;margin-bottom:0}
+#batchBar button{flex:none}
+#comparisonOriginal{background:var(--stage)}
 #editor .reference #sceneStart,#editor .reference #sceneStyle{color:var(--accent);font-weight:600;white-space:nowrap;font-size:12px;padding:4px 7px;background:var(--active);min-height:30px;border-radius:8px;flex-shrink:0}
 #editor .reference #sceneStyle{border:1px solid var(--line);max-width:100px;color:var(--accent);background:var(--paper);cursor:pointer}
 #editor .compose-actions{container-type:inline-size}
@@ -516,6 +638,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
     <div class="toolbar" id="editTools" hidden aria-label="画布工具">
       <div id="toolGroup" class="group draw-tools" role="group" aria-label="选区工具">
         <button type="button" data-tool="rectangle" aria-pressed="true" title="拖出矩形，可移动、缩放和旋转"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9V5a2 2 0 0 1 2-2h4M15 3h4a2 2 0 0 1 2 2v4M21 15v4a2 2 0 0 1-2 2h-4M9 21H5a2 2 0 0 1-2-2v-4M12 3h.01M12 21h.01M3 12h.01M21 12h.01"/></svg><span>框选</span></button>
+        <button type="button" data-tool="smart" aria-pressed="false" title="点选商品主体，再用涂选或擦除微调"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21l-1-3L15 5l4 4L6 22zM12 8l4 4M6 1v6M3 4h6M20 14v6M17 17h6"/></svg>智能</button>
         <button type="button" data-tool="protect" aria-pressed="false" title="拖框保护，和修改区重叠时优先保留"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 20 6v5c0 5-3.6 8.2-8 10.5C7.6 19.2 4 16 4 11V6zM8.5 11.7 11 14l4.8-5"/></svg><span>保护</span></button>
         <button type="button" data-tool="brush" aria-pressed="false" title="沿不规则轮廓涂抹，只改涂过的地方"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.3 14.7 7 12.2 17.5 3a2.5 2.5 0 0 1 3.5 3.5L11.8 17zM7 12.2c-5.2 0-2.3 5.7-5.2 7.8 4.8 1.7 9.5 1.1 10-3M14 6.1l3.9 3.9"/></svg><span>涂选</span></button>
         <button type="button" data-tool="erase" aria-pressed="false" title="擦掉当前涂选多出的部分"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16-1-1a2 2 0 0 1 0-2.8l9-9a2 2 0 0 1 2.8 0l6 6a2 2 0 0 1 0 2.8L12 21H9zM7 8.5l8.5 8.6M10 21h11"/></svg><span>擦除</span></button>
@@ -523,11 +646,12 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
         <button type="button" data-tool="pan" aria-pressed="false" title="拖动画布，也可按住空格拖动"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12V5a1.6 1.6 0 0 1 3.2 0v5.5V3.6a1.6 1.6 0 0 1 3.2 0v7-5.2a1.6 1.6 0 0 1 3.2 0v6.3-3a1.6 1.6 0 0 1 3.2 0V14c0 4.8-2.8 7.5-7.4 7.5-3.1 0-5-1.4-6.9-4l-3.4-5a1.8 1.8 0 0 1 2.8-2.2L8 13z"/></svg><span>移图</span></button>
       </div>
       <div id="editActions" class="group edit-actions" role="group" aria-label="编辑">
-        <button type="button" id="undo" class="icon-button" aria-label="撤销" title="撤销 Ctrl+Z"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg></button>
-        <button type="button" id="redo" class="icon-button" aria-label="重做" title="重做 Ctrl+Y"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 5 5-5 5m5-5H10a6 6 0 0 0-6 6v2"/></svg></button>
+        <button type="button" id="undo" class="icon-button" aria-label="撤销" title="撤销 ⌘Z / Ctrl+Z"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 6 6v2"/></svg></button>
+        <button type="button" id="redo" class="icon-button" aria-label="重做" title="重做 ⇧⌘Z / Ctrl+Y"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 5 5-5 5m5-5H10a6 6 0 0 0-6 6v2"/></svg></button>
         <button type="button" id="moreButton" class="icon-button" title="更多" aria-label="更多" popovertarget="moreMenu"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1"/></svg></button>
       </div>
       <div id="moreMenu" popover aria-label="更多图像操作">
+        <button type="button" id="vecCurrent" hidden>原图转矢量</button>
         <button type="button" id="whole">整图修改</button>
         <button type="button" id="discardDraft" hidden>放弃草稿</button>
         <button type="button" id="replace">换图</button>
@@ -559,17 +683,20 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   <textarea id="setupText" aria-label="自动更新请求" readonly hidden></textarea>
 </div>
 <div id="exportMenu" popover>
+  <button id="vecFinal" type="button">终稿转矢量</button>
   <button id="saveAs" type="button">另存为…</button>
   <button id="openFinal" type="button">打开终稿</button>
   <button id="revealFinal" type="button">打开所在文件夹</button>
   <button id="sourcePath" type="button">查看原件路径</button>
 </div>
 <main>
+  <div id="updateResult" role="status" aria-atomic="true"></div>
   <p id="notice" class="notice" role="status" hidden></p>
-  <input type="file" id="upload" accept="image/png,image/jpeg,image/webp" hidden>
-  <input type="file" id="referenceUpload" multiple accept="image/png,image/jpeg,image/webp" hidden>
+  <input type="file" id="upload" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/avif,image/gif,.bmp,.avif" hidden>
+  <input type="file" id="referenceUpload" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/avif,image/gif,.bmp,.avif" hidden>
   <section id="empty" aria-label="打开商品图">
-    <button type="button" id="drop" class="empty"><svg aria-hidden="true" width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="30" height="27" rx="6"/><circle cx="13" cy="16" r="2.5"/><path d="M5 29l8-7 5 4 9-10 7 7"/><circle cx="32" cy="30" r="8" fill="var(--accent)" stroke="var(--shelf)"/><path d="M28.5 30h7M32 26.5v7" stroke="var(--on-accent)"/></svg><strong>拖入商品图</strong><span>也可以点击选图，或直接粘贴</span><small class="small">PNG、JPG、WebP · 8 MB 以内</small></button>
+    <button type="button" id="drop" class="empty"><svg aria-hidden="true" width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="30" height="27" rx="6"/><circle cx="13" cy="16" r="2.5"/><path d="M5 29l8-7 5 4 9-10 7 7"/><circle cx="32" cy="30" r="8" fill="var(--accent)" stroke="var(--shelf)"/><path d="M28.5 30h7M32 26.5v7" stroke="var(--on-accent)"/></svg><strong>拖入商品图</strong><span>也可以点击选图，或直接粘贴</span><small class="small">PNG、JPG、WebP、BMP、AVIF、GIF 首帧<br>每张 ≤ 32 MB · 大图自动适配 · 可多选</small></button>
+    <div class="importActions"><button id="beginBatch" class="outline" hidden>批量修图</button><button id="vecBegin" class="outline" hidden>LOGO 转矢量</button></div>
   </section>
   <canvas id="lens" hidden aria-hidden="true" width="264" height="264"></canvas>
   <section id="editor" aria-label="标注商品图" hidden>
@@ -599,11 +726,15 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
         </div>
       </div>
       <aside class="inspector" aria-label="图片批注">
-        <div class="note-nav">
-          <button id="summaryToggle" type="button" aria-controls="notes" aria-expanded="false" hidden><span id="noteCount"></span> <span aria-hidden="true">⌄</span></button>
+        <div class="note-nav" id="noteNav" role="group" aria-label="批注">
+          <button id="summaryToggle" type="button" popovertarget="notes" aria-controls="notes" aria-expanded="false" hidden><span id="noteCount"></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
           <button id="returnNote" type="button" hidden>回到批注</button>
-          <button id="missingNote" type="button" hidden></button>
+          <button id="missingNote" type="button" hidden><span id="remaining"></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
           <span id="inputHint" class="small" role="status"></span>
+          <button id="quickFocus" type="button" aria-label="放大当前选区" title="放大此处，点缩放百分比可恢复全图" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6M10 7v6"/></svg><span>放大此处</span></button>
+          <button id="quickSplit" type="button" aria-label="按色拆图" title="按色拆图，沿用常用提示词中的拆单品颜色" aria-haspopup="dialog" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="2" y="5" width="7" height="14" rx="2"/><rect x="15" y="5" width="7" height="14" rx="2"/><path d="M12 3v2m0 4v2m0 4v2m0 3v1"/></svg><span>按色拆图</span></button>
+          <button type="button" id="adjustNote" popovertarget="notePanel" aria-label="调整当前选区" aria-expanded="false" hidden><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg><span>调整</span></button>
+          <button type="button" id="doneNote" hidden><span id="doneLabel">共用</span><span id="doneDetail">要求</span></button>
         </div>
         <div id="composer">
           <button type="button" id="scopeTip" hidden></button>
@@ -618,7 +749,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
           </div>
           <div class="compose-actions">
             <div class="reference">
-              <button type="button" id="sceneStart" title="按实物品类匹配场景，可补充要求后发送" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><circle cx="15.7" cy="9.2" r="1.8"/><path d="m3 17 6-7 6 7 3-3 3 3"/></svg>智能场景</button>
+              <button type="button" id="sceneStart" title="按实物匹配场景，可以同时标出要修改或保护的地方" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8" aria-hidden="true"><rect x="2.5" y="4" width="19" height="16" rx="3"/><circle cx="15.7" cy="9.2" r="1.8"/><path d="m3 17 6-7 6 7 3-3 3 3"/></svg>智能场景</button>
               <select id="sceneStyle" title="切换场景或退出智能场景" aria-label="切换场景" hidden>
                 <option>自动匹配</option><option>办公桌面</option><option>户外露营</option><option>城市通勤</option><option>居家日常</option><option>自定义</option><option value="">退出场景</option>
               </select>
@@ -626,32 +757,33 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
               <button id="prompts" title="常用提示词（空白输入框按 /）" aria-label="常用提示词" type="button" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/></svg><span>常用提示词</span></button>
               <button type="button" id="reusePrompt" aria-label="沿用上次要求" hidden><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a8.5 8.5 0 1 1 2 7M4 5v6h6M12 7.5V12l3 2"/></svg><span>沿用上次</span></button>
             </div>
-            <button type="button" id="primary" class="primary" aria-keyshortcuts="Control+Enter" hidden><span id="sendLabel">发送</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button>
+            <button type="button" id="primary" class="primary" aria-keyshortcuts="Meta+Enter" hidden><span id="sendLabel">发送</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button>
           </div>
         </div>
-        <div id="notePanel" hidden>
+        <div id="notePanel" popover role="group" aria-label="调整当前选区">
           <div id="noteSize" class="size-slot"></div>
-          <button type="button" id="removeNote" class="quiet" title="删除当前选区，可撤销">删除</button>
           <div class="note-actions">
+            <button type="button" id="focusNote" class="outline">放大此处</button>
             <button type="button" id="toggleRole" hidden>设为保护</button>
-            <button type="button" id="fineTune" aria-controls="angleField" aria-expanded="false">微调</button>
             <button type="button" id="reverse" hidden>反转箭头</button>
             <button type="button" id="moveBrush" hidden>移动选区</button>
-            <button type="button" id="doneNote" class="done">共用要求</button>
           </div>
           <div id="angleField" class="angle" hidden>
             <label for="angle">旋转</label>
             <input id="angle" type="range" min="-180" max="180" step="1" value="0" aria-label="框选角度">
             <button id="resetAngle" type="button" title="恢复水平" aria-label="恢复水平"><output id="degrees" for="angle">0°</output>↺</button>
           </div>
+          <button type="button" id="removeNote" class="quiet" title="删除当前选区，可撤销">删除此处</button>
         </div>
         <button type="button" id="sharedSummary" hidden></button>
-        <ol id="notes" aria-label="批注摘要" hidden></ol>
+        <ol id="notes" aria-label="批注摘要" popover></ol>
 
       </aside>
     </div>
   </section>
   <section id="run" hidden aria-label="修图结果">
+    <nav id="batchBar" aria-label="同批商品" hidden></nav>
+    <details id="quality" hidden><summary id="qualityTitle"></summary><div id="partReview"></div><span id="qualityDetails"></span></details>
     <div id="exportMessage" hidden>
       <button id="closeExport" type="button" aria-label="收起保存结果">×</button>
       <strong id="exportStatus" role="status"></strong><span id="exportPath" class="small"></span>
@@ -661,7 +793,6 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
       <button type="button" data-export="source" hidden>查看原件</button>
       <button type="button" data-export="host" hidden>通过 Codex 下载</button>
     </div>
-    <details id="quality" hidden><summary id="qualityTitle"></summary><div id="partReview"></div><span id="qualityDetails"></span></details>
     <div class="run-head" id="runHead">
       <div><span id="runStatus" class="status-pill" role="status"></span><p id="runDetail" class="notice"></p></div>
     </div>
@@ -686,7 +817,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
           </div>
           <div class="follow-input">
             <textarea id="followText" rows="1" maxlength="500" placeholder="在这张成图上继续改…" aria-describedby="followHint"></textarea>
-            <button type="button" id="followSend" class="primary" disabled aria-keyshortcuts="Control+Enter">发送</button>
+            <button type="button" id="followSend" class="primary" disabled aria-keyshortcuts="Meta+Enter">发送</button>
           </div>
         </div>
         <div class="run-actions">
@@ -722,6 +853,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
     <label>常用要求<textarea id="promptBody" rows="4" required maxlength="500" placeholder="只保存这段文字"></textarea></label>
     <div class="dialog-actions">
       <button type="button" id="deletePrompt" class="quiet">删除</button>
+      <button type="button" id="resetPrompt" class="quiet" hidden>恢复默认</button>
       <button type="button" id="backPrompts">返回</button>
       <button type="submit" id="savePrompt" class="primary">保存</button>
     </div>
@@ -739,7 +871,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   <div id="referenceActions" class="dialog-actions">
     <button id="removeReference" class="quiet" type="button">移除</button>
     <button id="replaceReference" class="outline" type="button">更换图片</button>
-    <input type="file" id="replaceReferenceUpload" accept="image/png,image/jpeg,image/webp" hidden>
+    <input type="file" id="replaceReferenceUpload" accept="image/png,image/jpeg,image/webp,image/bmp,image/avif,image/gif,.bmp,.avif" hidden>
   </div>
 </dialog>
 <dialog id="history" aria-labelledby="historyTitle">
@@ -758,6 +890,34 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   <p class="notice">当前对话有一份未发送的草稿。换图会替换这份草稿。</p>
   <form method="dialog" class="dialog-actions"><button value="cancel" autofocus>保留当前图</button><button class="primary" value="replace">换图</button></form>
 </dialog>
+<dialog id="vector" aria-labelledby="vectorTitle">
+  <div class="dialog-head">
+    <h2 id="vectorTitle">LOGO 转矢量</h2>
+    <button id="vecClose" aria-label="关闭矢量转换">×</button>
+  </div>
+  <input id="vecFile" type="file" accept="image/png,image/webp,image/jpeg" hidden>
+  <button id="vecPick" class="empty">
+    <svg width="36" height="36" viewBox="0 0 32 32" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M5 23Q5 8 16 8T27 23M4 8h24"/><g fill="var(--paper)"><rect x="13" y="5" width="6" height="6"/><rect x="2" y="20" width="6" height="6"/><rect x="24" y="20" width="6" height="6"/></g></svg>
+    <strong>选择或粘贴 LOGO</strong><span>平面图形效果最佳，推荐透明 PNG</span>
+    <span>最多 12 色 · 400 万像素 · 8 MB</span>
+  </button>
+  <div id="vecWork" hidden>
+    <div class="vecRow">
+      <div id="vecTabs" role="group" aria-label="查看方式"><button data-mode="src">原图</button><button data-mode="svg">矢量</button><button data-mode="diff">差异</button></div>
+      <button id="vecZoom" class="outline" aria-label="放大或还原">放大 4×</button>
+    </div>
+    <div id="vecStage" tabindex="0" aria-label="图形预览"><img id="vecImg" alt="LOGO 预览" draggable="false"><span id="vecRing" aria-hidden="true" hidden></span></div>
+    <div class="vecRow"><span class="small" id="vecMeta"></span><div><button id="vecSample" title="从原图取色，已统一的颜色会整组更新">取原色</button><button id="vecChange">换图</button></div></div>
+    <div id="vecGroups" class="vecRow small" role="group" aria-label="全图统一颜色"></div>
+    <div id="vecColors" class="vecRow"></div>
+    <div class="vecRow"><div id="vecCheck" class="small" role="status"></div><button id="vecInspect" hidden>定位疑点</button></div>
+    <div class="vecRow vecBottom">
+      <label>格式 <select id="vecFormat" aria-label="矢量格式"><option>SVG</option><option>PDF</option><option>EPS</option></select></label>
+      <button id="vecSave" class="primary">保存 SVG</button>
+    </div>
+  </div>
+  <div id="vecMsg" role="status" class="small"></div>
+</dialog>
 <dialog id="detailViewer" aria-labelledby="detailHeading">
   <div class="dialog-head"><h2 id="detailHeading">查看细节</h2><button id="detailClose" aria-label="关闭细节">×</button></div>
   <div class="detailTools">
@@ -768,6 +928,31 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   <div id="partHint" role="status"></div>
   <div id="detailScroll" tabindex="0" aria-label="拖动或用方向键查看细节"><img id="detailPhoto" alt="成图细节" draggable="false"></div>
   <p class="small">拖动查看 · 按 Esc 返回</p>
+</dialog>
+<dialog id="colorSplit" aria-labelledby="splitTitle">
+  <div class="dialog-head"><h2 id="splitTitle">拆单品颜色</h2><button id="splitClose" aria-label="关闭拆色">×</button></div>
+  <div id="splitBody">
+    <div id="splitStage"><img id="splitPhoto" alt="点击合图里的商品补选颜色" draggable="false"><div id="splitMarks"></div></div>
+    <div class="split-info"><p class="small" id="splitHint" role="status"></p><button type="button" id="splitUndo" aria-label="撤销上次增减颜色" hidden>撤销</button></div>
+    <div id="splitNames"></div>
+    <details id="splitRules"><summary>每张图的要求</summary>
+      <textarea id="splitText" rows="4" aria-label="每张图的要求"></textarea>
+    </details>
+  </div>
+  <div class="batchActions"><span class="small" id="splitCount">一色一张 · 分别生成</span><button id="splitSend" class="primary">发送</button></div>
+</dialog>
+<dialog id="batch" aria-labelledby="batchHeading">
+  <div class="dialog-head"><h2 id="batchHeading">批量修图</h2><button id="batchClose" aria-label="关闭批量修图">×</button></div>
+  <p class="small">2–4 张共用一句要求。点图选主体，点「整图」取消。</p>
+  <div id="batchGrid"></div>
+  <div class="batchActions"><button id="batchAdd" class="outline">＋ 添加商品图</button>
+    <input type="file" id="batchFiles" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/avif,image/gif,.bmp,.avif" hidden>
+    <button id="recentPhotos">从修图记录选</button></div>
+  <div id="batchHistory" hidden></div>
+  <label for="batchText">每张都要怎么改？</label>
+  <textarea rows="2" maxlength="500" id="batchText" placeholder="例如，保留商品材质和光影，主体改成墨绿色"></textarea>
+  <div class="batchActions"><span id="batchHint" class="small" role="status"></span>
+    <button id="batchSend" class="primary" disabled>批量发送</button></div>
 </dialog>
 <script src="./annotation.js" defer></script>
 </body>

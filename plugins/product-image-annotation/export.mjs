@@ -96,16 +96,22 @@ async function lastCopy(receipt, bytes) {
   } catch { /* The user may have moved or deleted their copy. */ }
 }
 
-async function save(file, bytes, numberDuplicates) {
+export async function exportVector(name, bytes, format) {
+  if (!['svg','pdf','eps'].includes(format)) throw Error('不支持该矢量格式。');
+  const file = suggestedName(name).replace(/-修改图\.png$/, '-矢量.' + format);
+  return save(path.join(await downloads(), file), bytes, true, '.' + format);
+}
+
+async function save(file, bytes, numberDuplicates, extension = '.png') {
   const folder = path.dirname(file);
   if (numberDuplicates && folder === path.join(homedir(), 'Downloads')) {
     await mkdir(folder, { recursive: true, mode: 0o700 });
   }
   if (!(await lstat(folder)).isDirectory()) throw new Error('请另选一个实际文件夹保存。');
   const dir = await realpath(folder);
-  const base = path.basename(file).replace(/\.png$/i, '');
+  const base = path.basename(file).replace(/\.(png|svg|pdf|eps)$/i, '');
   for (let i = 0; i < (numberDuplicates ? 1000 : 1); i++) {
-    const target = path.join(dir, base + (i ? ' (' + i + ')' : '') + '.png');
+    const target = path.join(dir, base + (i ? ' (' + i + ')' : '') + extension);
     const fd = await open(target, 'wx', 0o600).catch(error => {
       if (error.code !== 'EEXIST') throw error;
     });
