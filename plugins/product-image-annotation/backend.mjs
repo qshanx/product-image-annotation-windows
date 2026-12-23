@@ -271,9 +271,11 @@ async function loadJob(id, thread) {
 
 function publicJob(job) {
   const { id, annotations, width, height, name, referenceName, createdAt, status, reason } = job;
-  return { id, mode: job.mode, annotations, previousId: job.saved?.previousId, instruction: job.saved?.instruction, width, height, name, referenceName, createdAt,
+  // Preserve the exact public shape of pre-mode records during marketplace upgrades.
+  const dispatchPending = process.platform === 'win32' && !job.saved?.mode && status !== 'prepared' ? undefined : job.dispatchPending;
+  return { id, mode: job.saved?.mode, annotations, previousId: job.saved?.previousId, instruction: job.saved?.instruction, width, height, name, referenceName, createdAt,
     ...(job.references.length && { references: job.references }),
-    ...(job.quality && { quality:job.quality }), status, reason, dispatchPending: job.dispatchPending, downloadInPanel: Boolean(job.result?.size <= maxBytes) };
+    ...(job.quality && { quality:job.quality }), status, reason, dispatchPending, downloadInPanel: Boolean(job.result?.size <= maxBytes) };
 }
 
 function completedEntry(thread, fingerprint) {
@@ -770,8 +772,18 @@ function regionHint(item, job) {
           pos([Math.min(1,right), Math.min(1,bottom)]) + '）';
       };
       const erased = strokes.filter(s => s.erase);
+      // Keep prompt size bounded even for hundreds of smart-selection scan lines.
+      const sample = (items, count) => items.length <= count ? items :
+        Array.from({ length: count }, (_, i) => items[Math.round(i * (items.length - 1) / (count - 1))]);
+      const paths = sample(strokes, 8);
+      if (erased.length && !paths.some(s => s.erase)) paths.push(erased[0]);
+      paths.sort((a,b) => strokes.indexOf(a) - strokes.indexOf(b));
+      const geometry = paths.map(s => (s.erase ? '擦除' : '涂选') +
+        Math.max(1, Math.round(s.diameter * job.width)) + 'px ' +
+        sample(s.points, 8).map(p => '(' + pos(p) + ')').join('→')).join('；');
       return (item.scanRows ? '智能选区' : '涂选') + '外接范围' + bounds(strokes.filter(s => !s.erase)) +
-        (erased.length ? '，扣除擦除笔迹，擦除范围' + bounds(erased) : '');
+        (erased.length ? '，扣除擦除笔迹，擦除范围' + bounds(erased) : '') +
+        '。按笔迹定位，不填满外接框。轨迹采样（笔宽与中心线）' + geometry;
     }
     if (item.scanRows) return '智能选区';
     if (item.strokes?.some(stroke => stroke.erase)) return '涂选范围（已扣除擦除部分）';
@@ -803,6 +815,11 @@ async function describe({id, parts, keepProduct}, thread) {
   const names = whole || joint ? ['source.png'] : ['crop.png', 'selection-guide.png', 'source.png'];
   const files = Object.fromEntries(names.map(name => [name, path.join(job.dir, name)]));
   if (whole) files['crop.png'] = files['source.png'];
+  const jointBrush = joint && job.annotations.some(item => item.tool === 'brush');
+  if (jointBrush) {
+    files['annotations.json'] = path.join(job.dir, 'annotations.json');
+    files['mask.png'] = path.join(job.dir, 'mask.png');
+  }
   const references = job.references.map((ref, index) => {
     const name = refFile(index);
     files[name] = path.join(job.dir, name);
@@ -876,6 +893,7 @@ async function describe({id, parts, keepProduct}, thread) {
       (joint ? '' : '只在确认是原角度、不透明且只换环境时传 keepProduct=true。'),
     plan && '本单 inspectionId='+plan.id+'。逐项查看近景，必要时先修正清单。对照候选后在 finish_product_image_edit 传此 inspectionId 及同序 partResults。',
     !job.result && '看原图识别商品及关键部件，把实际可见的保留项写进本次 ImageGen 指令。对照候选逐项检查，发现漏件、错字或断线时针对性修正。调用 finish_product_image_edit 时在 detailReview 简述实图核对结果。',
+    !job.result && jointBrush && '先按 annotations.json 中的完整逐笔轨迹、笔宽和擦除顺序核对 mask.png 与原图，在生成指令里补充实际选中的部件和形状。蒙版只作定位，不加入生成参考图。',
     !job.result && joint && '场景与批注联合生成。按干净全图的坐标识别每个目标，keepProduct=false，生成时只用 referenced_image_paths 中的干净全图和全部参考图。' +
       (references.length ? '' : '\nreferenced_image_paths=' + JSON.stringify(referenced_image_paths)),
     !job.result && job.mode === 'local' && '先对照编号指引和干净裁片，把每处位置落实到可见部件。绿色是扣除保护范围后的允许区域，箭头只看尖端。指引图不得作为模型输入。',
