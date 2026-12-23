@@ -1,4 +1,5 @@
 // Codex owns installation. Only a verified, compatible UI can be activated in place.
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -121,8 +122,10 @@ export function updateStatus() { return status; }
 
 // Capture the service contract at startup. Codex can retire the old directory
 // before the user finishes editing. No new backend module is imported here.
-const serviceFiles = ['mcp.json', 'backend.mjs', 'auto-update.mjs', 'local-edit.mjs', 'product-detail.mjs', 'prompts.mjs', 'export.mjs', 'vector.mjs'];
-const service = await Promise.all(serviceFiles.map(file => readFile(path.join(folder, file))));
+const serviceFiles = ['mcp.json', 'backend.mjs', 'auto-update.mjs', 'local-edit.mjs', 'product-detail.mjs', 'prompts.mjs', 'export.mjs', 'vector.mjs',
+  'design-reference.mjs', 'design-render.mjs', 'design-libs/psd.cjs', 'design-libs/pdfium.cjs', 'design-libs/pdfium.wasm'];
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const service = await Promise.all(serviceFiles.map(async file => hash(await readFile(path.join(folder, file)))));
 
 async function systemGit() {
   if (!windows) return '/usr/bin/git';
@@ -151,7 +154,7 @@ async function trustedReader(plugin) {
   const env = windows ? { SystemRoot: process.env.SystemRoot, PATH: path.dirname(executable) } : { PATH: '/usr/bin:/bin' };
   const git = async (...args) => (await run(executable, args, {
     windowsHide: true,
-    cwd: path.resolve(root, '../..'), timeout: 5000, encoding: 'buffer', maxBuffer: 1024 * 1024,
+    cwd: path.resolve(root, '../..'), timeout: 5000, encoding: 'buffer', maxBuffer: 8 * 1024 * 1024,
     env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: windows ? 'NUL' : '/dev/null', GIT_NO_REPLACE_OBJECTS: '1' },
   })).stdout;
   const head = (await git('rev-parse', 'HEAD')).toString().trim();
@@ -172,7 +175,7 @@ export async function installedCanvas(target, current) {
     const original = await trusted(file);
     // Git for Windows can check out LF blobs as CRLF. Only accept the exact
     // bytes from Git or their deterministic checkout representation.
-    if (!bytes.equals(original) && !(windows && bytes.equals(Buffer.from(original.toString('utf8').replace(/\r?\n/g, '\r\n')))))
+    if (!bytes.equals(original) && !(windows && !file.endsWith('.wasm') && bytes.equals(Buffer.from(original.toString('utf8').replace(/\r?\n/g, '\r\n')))))
       throw Error('更新文件校验失败');
     return bytes;
   }));
@@ -180,6 +183,6 @@ export async function installedCanvas(target, current) {
   const info = JSON.parse(manifest);
   if (info.name !== name || info.version !== target || !script.includes("const version = '" + target + "';") ||
       !template.includes('<script src="./annotation.js" defer></script>')) throw Error('画布版本不匹配');
-  if (!service.every((bytes, index) => bytes.equals(contents[index]))) return null;
+  if (!service.every((digest, index) => digest === hash(contents[index]))) return null;
   return { version: target, template, script };
 }

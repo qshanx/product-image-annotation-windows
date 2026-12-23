@@ -540,6 +540,24 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 .vecBottom label{color:var(--muted);font-size:13px}
 #vecFormat{margin-left:4px;background:var(--paper);border:1px solid var(--line);border-radius:7px;color:var(--ink);padding:7px 10px;font-size:14px}
 #vector #vecSave{min-height:38px}
+#vecUse{font-weight:600;color:var(--accent);padding:6px 9px}
+#vector .vecBottom,#vecActions,#waitingLogo,.pageActions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#vector .vecBottom label{margin-right:auto}
+#vecReceipt{margin-top:10px;padding:9px 10px 5px;border-radius:10px;background:var(--shelf)}
+#vecReceipt strong{display:block;font-size:13px;overflow-wrap:anywhere}
+#vecPath{display:block;user-select:text;overflow-wrap:anywhere;font-size:12px;color:var(--muted);margin:4px 0}
+#vecActions button{padding:5px 7px;color:var(--accent);font-size:13px}
+#vecActions button:first-child{font-weight:650}
+#waitingLogo{border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin-bottom:8px;color:var(--muted);font-size:13px}
+#waitingLogo img{width:44px;height:44px;object-fit:contain}
+#waitingLogo button{margin-left:auto}
+#designPages{width:min(440px,calc(100% - 16px));max-height:95dvh;overflow:auto;padding:16px}
+#designPreview{display:block;width:100%;height:clamp(130px,40dvh,380px);object-fit:contain;background:repeating-conic-gradient(#eef1f0 0 25%,white 0 50%) 0 0/18px 18px;border:1px solid var(--line);border-radius:10px}
+.pageActions{justify-content:space-between;margin-top:12px}
+#designNumber{width:66px;padding:6px;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:7px}
+#designName{overflow-wrap:anywhere;margin:0 0 10px}
+#designStatus{flex:1;min-width:100px}
+@media(max-width:370px){#vector .vecBottom{gap:3px}#vector .vecBottom button,#vector #vecFormat{padding-inline:6px;font-size:12px}#vecActions button{padding-inline:4px}}
 #vecMsg:not(:empty){padding:9px 0 2px;overflow-wrap:anywhere;color:var(--accent);user-select:text}
 #vecCheck[data-warning],#vecMsg[data-error]{color:var(--error)}
 @media(max-width:430px){#vector{padding:10px}#vecTabs button,#vecZoom{padding-inline:7px}#vecColors label{font-size:11px}}
@@ -693,8 +711,9 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   <div id="updateResult" role="status" aria-atomic="true"></div>
   <p id="notice" class="notice" role="status" hidden></p>
   <input type="file" id="upload" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/avif,image/gif,.bmp,.avif" hidden>
-  <input type="file" id="referenceUpload" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/avif,image/gif,.bmp,.avif" hidden>
+  <input type="file" id="referenceUpload" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/avif,image/gif,.bmp,.avif,.svg,.pdf,.ai,.psd" hidden>
   <section id="empty" aria-label="打开商品图">
+    <div id="waitingLogo" hidden><img alt="待用参考图" id="waitingPreview"><span>参考图已备好，请添加一张商品主图</span><button id="waitingRemove">移除</button></div>
     <button type="button" id="drop" class="empty"><svg aria-hidden="true" width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="30" height="27" rx="6"/><circle cx="13" cy="16" r="2.5"/><path d="M5 29l8-7 5 4 9-10 7 7"/><circle cx="32" cy="30" r="8" fill="var(--accent)" stroke="var(--shelf)"/><path d="M28.5 30h7M32 26.5v7" stroke="var(--on-accent)"/></svg><strong>拖入商品图</strong><span>也可以点击选图，或直接粘贴</span><small class="small">PNG、JPG、WebP、BMP、AVIF、GIF 首帧<br>每张 ≤ 32 MB · 大图自动适配 · 可多选</small></button>
     <div class="importActions"><button id="beginBatch" class="outline" hidden>批量修图</button><button id="vecBegin" class="outline" hidden>LOGO 转矢量</button></div>
   </section>
@@ -753,7 +772,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
               <select id="sceneStyle" title="切换场景或退出智能场景" aria-label="切换场景" hidden>
                 <option>自动匹配</option><option>办公桌面</option><option>户外露营</option><option>城市通勤</option><option>居家日常</option><option>自定义</option><option value="">退出场景</option>
               </select>
-              <button id="addReference" aria-label="添加参考图" type="button" title="添加参考图，也可以直接粘贴，最多 4 张"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v7M3 15V5a2 2 0 0 1 2-2M3 15l5-5 5 5 3-3M3 15v4a2 2 0 0 0 2 2h7M14 8h.1M18 15v7m-3.5-3.5h7"/></svg><span id="referenceLabel">参考图</span></button>
+              <button id="addReference" aria-label="添加参考图" type="button" title="可选图片、SVG、PDF、兼容 PDF 的 AI 或 PSD 合成图，也可拖入或粘贴，最多 4 张"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v7M3 15V5a2 2 0 0 1 2-2M3 15l5-5 5 5 3-3M3 15v4a2 2 0 0 0 2 2h7M14 8h.1M18 15v7m-3.5-3.5h7"/></svg><span id="referenceLabel">参考图</span></button>
               <button id="prompts" title="常用提示词（空白输入框按 /）" aria-label="常用提示词" type="button" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/></svg><span>常用提示词</span></button>
               <button type="button" id="reusePrompt" aria-label="沿用上次要求" hidden><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a8.5 8.5 0 1 1 2 7M4 5v6h6M12 7.5V12l3 2"/></svg><span>沿用上次</span></button>
             </div>
@@ -860,6 +879,17 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   </form>
   <p role="status" class="notice" id="promptFeedback"></p>
 </dialog>
+<dialog id="designPages" aria-labelledby="designHeading">
+  <div class="dialog-head"><h2 id="designHeading">选择参考页</h2><button id="designCancel">取消</button></div>
+  <p class="small" id="designName"></p>
+  <img id="designPreview" alt="参考页预览">
+  <div class="pageActions">
+    <button id="designPrev" class="outline">上一页</button>
+    <label><input id="designNumber" type="number" min="1" aria-label="页码"> / <span id="designTotal"></span></label>
+    <button id="designNext" class="outline">下一页</button>
+  </div>
+  <div class="pageActions"><span id="designStatus" role="status" class="small"></span><button id="designAccept" class="primary">使用此页</button></div>
+</dialog>
 <dialog id="referenceDialog" aria-labelledby="refTitle">
   <div class="dialog-head"><h2 id="refTitle">参考图</h2><form method="dialog"><button type="submit" id="closeReference">关闭</button></form></div>
   <img id="referencePreview" alt="参考图预览">
@@ -871,7 +901,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   <div id="referenceActions" class="dialog-actions">
     <button id="removeReference" class="quiet" type="button">移除</button>
     <button id="replaceReference" class="outline" type="button">更换图片</button>
-    <input type="file" id="replaceReferenceUpload" accept="image/png,image/jpeg,image/webp,image/bmp,image/avif,image/gif,.bmp,.avif" hidden>
+    <input type="file" id="replaceReferenceUpload" accept="image/png,image/jpeg,image/webp,image/bmp,image/avif,image/gif,.bmp,.avif,.svg,.pdf,.ai,.psd" hidden>
   </div>
 </dialog>
 <dialog id="history" aria-labelledby="historyTitle">
@@ -913,8 +943,13 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
     <div class="vecRow"><div id="vecCheck" class="small" role="status"></div><button id="vecInspect" hidden>定位疑点</button></div>
     <div class="vecRow vecBottom">
       <label>格式 <select id="vecFormat" aria-label="矢量格式"><option>SVG</option><option>PDF</option><option>EPS</option></select></label>
+      <button id="vecUse" class="outline">用作参考图</button>
       <button id="vecSave" class="primary">保存 SVG</button>
     </div>
+  </div>
+  <div id="vecReceipt" hidden>
+    <strong id="vecSaved"></strong><span id="vecPath"></span>
+    <div id="vecActions"><button id="vecReveal">打开所在文件夹</button><button id="vecOpen">打开文件</button><button id="vecCopy">复制路径</button></div>
   </div>
   <div id="vecMsg" role="status" class="small"></div>
 </dialog>
