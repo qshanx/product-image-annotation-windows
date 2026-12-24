@@ -200,7 +200,7 @@ const tools = [
   {
     name: 'read_product_image_edit',
     description: '读取本单原图和细节近景。首次传 id，按实图识别后用 id 和 parts 再读一次，核对部件近景并取得本单生成要求。不要重复生成。',
-    inputSchema: input({id:string, parts:inspectionSchema, keepProduct:{type:'boolean',description:'仅确认原角度、不透明、单个实物、只换环境时为 true。透明、反光、换视角、改款或无法确定时为 false。'}},['id']),
+    inputSchema: input({id:string, parts:inspectionSchema, keepProduct:{type:'boolean',description:'仅确认原角度、不透明、单个实物、只换环境或同时仅修改单个矩形框内时为 true。透明、反光、换视角、改款或无法确定时为 false。'}},['id']),
   },
   {
     name: 'finish_product_image_edit',
@@ -888,7 +888,8 @@ async function describe({id, parts, keepProduct}, thread) {
     notes,
     ...(plan?.parts??[]).map(p=>'图 1 左 '+Math.round(p.u*100)+'% 上 '+Math.round(p.v*100)+'% · '+p.label+
       (p.intent==='待辨'?'看不清，沿用原状，不推断隐藏结构':('（'+p.intent+'）'+(p.basis>1?'依据图 '+p.basis+' · ':'')+p.fact))),
-    plan?.enabled && '只换背景，保持实物轮廓原位，角度、朝向、尺寸和颜色不变，不允许遮挡商品或新增同款。',
+    plan?.enabled && (joint ? '只换背景并完成框内指定修改。框外实物不得改变，印花或颜色不得超出框。' : '只换背景。') +
+      '以图 1 原位编辑，保持实物轮廓、角度、朝向、大小和未指定的颜色。主体前后均清晰，按原位置保留每条接缝、细小连接件和材质颗粒，不允许遮挡商品或新增同款。',
     ...references.map((ref, index) => '图 ' + (index + 2) + '（参考图 ' + (index + 1) + '）用途：' +
       (ref.purpose || '按本单要求对照细节')),
     references.length && '以图 1 为底图。参考图只提供指定内容，除明确要求外不移植其他物件、背景或版式。',
@@ -904,11 +905,11 @@ async function describe({id, parts, keepProduct}, thread) {
       : 'ImageGen 编辑要求（imagePrompt）：\n' + imagePrompt,
     !job.result && detailHint && '近景从左到右、从上到下，对应图 1 的位置（从左、从上）'+detailHint+'。近景只看细节，禁止作为生成参考图。',
     !job.result && !plan && '先看图 1 全图与近景，再按同一 id 带 parts 调用 read_product_image_edit，记录 1–6 项实物证据（名称、数量或连接方式、位置、保留或修改或待辨）。参考图提供依据时用 basis 指明图号。再独立检查易遗漏的孔、拉头、接缝及文字。不要让用户填表。' +
-      (joint ? '' : '只在确认是原角度、不透明且只换环境时传 keepProduct=true。'),
+      (joint ? '仅确认原角度、不透明非镜面单品、预设换景和单个普通矩形内修改时传 keepProduct=true。框内记录修改目标，框外逐一记录保留部件。' : '只在确认是原角度、不透明且只换环境时传 keepProduct=true。'),
     plan && '本单 inspectionId='+plan.id+'。逐项查看近景，必要时先修正清单。对照候选后在 finish_product_image_edit 传此 inspectionId 及同序 partResults。',
     !job.result && '看原图识别商品及关键部件，把实际可见的保留项写进本次 ImageGen 指令。对照候选逐项检查，发现漏件、错字或断线时针对性修正。调用 finish_product_image_edit 时在 detailReview 简述实图核对结果。',
     !job.result && jointBrush && '先按 annotations.json 中的完整逐笔轨迹、笔宽和擦除顺序核对 mask.png 与原图，在生成指令里补充实际选中的部件和形状。蒙版只作定位，不加入生成参考图。',
-    !job.result && joint && '场景与批注联合生成。按干净全图的坐标识别每个目标，keepProduct=false，生成时只用 referenced_image_paths 中的干净全图和全部参考图。' +
+    !job.result && joint && '场景与批注联合生成。按干净全图的坐标识别每个目标，无法确认修改范围时 keepProduct=false，生成时只用 referenced_image_paths 中的干净全图和全部参考图。' +
       (references.length ? '' : '\nreferenced_image_paths=' + JSON.stringify(referenced_image_paths)),
     !job.result && job.mode === 'local' && '先对照编号指引和干净裁片，把每处位置落实到可见部件。绿色是扣除保护范围后的允许区域，箭头只看尖端。指引图不得作为模型输入。',
     !job.result && references.length > 0 && '先逐张查看，再将下列列表完整传入同一次 ImageGen 调用。首张为干净底图，后续按顺序为全部参考图。不能仅用文字转述、拼图、漏图或将指引图混入；若无法完整传入，明确报错并标记失败。换标时按 product-logo-replace 核对字形、透视、材质和遮挡。\nreferenced_image_paths=' + JSON.stringify(referenced_image_paths),
@@ -969,10 +970,11 @@ async function finish({ id, candidatePath, detailReview, inspectionId, partResul
   const plan=await optional(readJson(path.join(job.dir,'inspection.json')));
   const parts=partChecks(plan,inspectionId,partResults);
   const rendered=await applyLocalEdit(edited,edit,base);
-  const scene=job.saved?.whole && job.saved.instruction?.startsWith('智能场景｜');
+  const joint=job.mode==='scene-local' && plan?.enabled && edit.annotationAlpha && !edit.unlocked;
+  const scene=(job.saved?.whole || joint) && job.saved.instruction?.startsWith('智能场景｜');
   const {image,protection}=scene ? await protectScene(edit.original,rendered,
-    plan?.enabled && (plan.id===inspectionId && parts.every(p=>p.status==='符合') ? true : 'review')) : {image:rendered};
-  const quality = await assessResult(image, edit, job.annotations, job.saved?.details);
+    plan?.enabled && (plan.id===inspectionId && parts.every(p=>p.status==='符合') ? true : 'review'), joint ? edit.annotationAlpha : undefined, plan?.trimColor) : {image:rendered};
+  const quality = await assessResult(image, edit, job.annotations, job.saved?.details, parts);
   if (job.mode === 'scene-local') quality.mode = job.mode;
   if (protection) quality.protection=protection;
   if (parts) quality.parts=parts;

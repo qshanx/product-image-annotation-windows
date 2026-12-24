@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const version = '0.4.39';
+  const version = '0.4.40';
   const windowsKeys = /^Win/i.test(navigator.userAgentData?.platform || navigator.platform);
   for (const id of ['primary','followSend']) $(id).setAttribute('aria-keyshortcuts', windowsKeys ? 'Control+Enter' : 'Meta+Enter');
   $('canvasVersion').textContent = 'v' + version;
@@ -3531,7 +3531,7 @@
     const weak=q?.landmarks?.filter(p=>p.weaker).length;
     const prefix=full?'终稿 PNG':recordImages.result?'适屏预览 · 下载 PNG':'终稿';
     const orderId=record.id;
-    const pending=q?.parts?.filter(p=>p.status!=='符合').length;
+    const pending=q?.parts?.filter(p=>p.status!=='符合'||p.weaker).length;
     const lock=q?.protection;
     const parts=$('partReview');
     parts.replaceChildren();
@@ -3544,9 +3544,9 @@
         row.type='button';
         row.textContent=part.label;
         row.title=part.fact;
-        state.textContent=part.status+' ›';
+        state.textContent=(part.weaker && part.status==='符合'?'细节变弱':part.status)+' ›';
         row.append(state);
-        row.toggleAttribute('data-check',part.status!=='符合');
+        row.toggleAttribute('data-check',part.status!=='符合'||Boolean(part.weaker));
         row.disabled=!recordImages.result;
         row.onclick=async()=>{
           $('detailNext').hidden=false;
@@ -3559,7 +3559,7 @@
     $('qualityTitle').textContent=prefix+' '+width+' × '+height+' · '+(q?.changed==null?'暂无完整质检':!q.visible?'改动较弱，请对比':
       pending ? pending+' 项需复核' : weak ? weak+' 处细节建议复核' : lock?.applied?'主体内部沿用原图':lock?'原件未合成，请比对':q.parts?.length?q.parts.length+' 项部件核对' : q.outside===null?'查看质检':q.outside===0?'选区外未变':'请复核选区外');
     $('qualityDetails').textContent=(lock?(lock.applied?
-      '主体内部沿用'+(lock.scaled?'等比例缩放后的':'')+'原图，边缘与阴影沿用场景图。':
+      (lock.trim?'改色带之外的商品内部沿用':lock.joint?'框外商品内部沿用':'主体内部沿用')+(lock.scaled?'等比例缩放后的':'')+'原图，'+(lock.trim?'改色带、':lock.joint?'修改区、':'')+'边缘与阴影沿用场景图。':
       lock.reason+'，保留模型回图。'):'')+(width!==record.width||height!==record.height?'原图 '+record.width+' × '+record.height+'，按成图尺寸对比。':'')+
       (q?.changed==null?'本单没有完整逐像素报告。':'变化 '+q.changed+' 像素。'+
       (q.outside===null?'':'选区外变化 '+q.outside+' 像素。')+(q.protectedPixels?'保护区变化 '+q.protectedChanges+' 像素。':''))+
@@ -3570,7 +3570,7 @@
   function renderRecord() {
     const q=record.quality;
     $('quality').hidden=record.status!=='complete';
-    $('quality').toggleAttribute('data-warning',!q || !q.visible || q.parts?.some(p=>p.status!=='符合') || q.landmarks?.some(p=>p.weaker));
+    $('quality').toggleAttribute('data-warning',!q || !q.visible || q.parts?.some(p=>p.status!=='符合'||p.weaker) || q.landmarks?.some(p=>p.weaker));
     qualityLabel();
     if (record.annotations[0]?.batchIds && $('batchBar').dataset.key!==record.id+record.status) {
       $('batchBar').dataset.key=record.id+record.status;
@@ -3766,7 +3766,7 @@
     focusIndex=index%spots.length;
     const spot=spots[focusIndex];
     $('detailNext').textContent='下一处 '+(focusIndex+1)+' / '+spots.length;
-    $('partHint').textContent=spot.label ? [spot.label,spot.basis>1?'参考图 '+(spot.basis-1):'',spot.fact].filter(Boolean).join(' · ') : spot.weaker ? '这里的边缘变弱，请对比原图。' : '';
+    $('partHint').textContent=spot.label ? [spot.label,spot.weaker?'终稿细节变弱，请对比原图':'',spot.basis>1?'参考图 '+(spot.basis-1):'',spot.fact].filter(Boolean).join(' · ') : spot.weaker ? '这里的边缘变弱，请对比原图。' : '';
     aimAt(spot.x,spot.y);
   }
   $('detailNext').onclick=()=>focusDetail(focusIndex+1);

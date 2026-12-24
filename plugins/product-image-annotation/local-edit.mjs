@@ -383,7 +383,7 @@ export function detailPoints(edit, items=[]) {
   return points.map(p=>({...p,strength:scores[p.cell],x:(crop.left+p.u*crop.width)/width,y:(crop.top+p.v*crop.height)/height}));
 }
 
-export async function assessResult(image, edit, items, details = []) {
+export async function assessResult(image, edit, items, details = [], parts = []) {
   const raw=await decode(image).ensureAlpha().raw().toBuffer({resolveWithObject:true});
   const {width,height}=raw.info;
   const {width:sourceWidth,height:sourceHeight,channels}=edit.original.info;
@@ -424,6 +424,27 @@ export async function assessResult(image, edit, items, details = []) {
   if (details.length) {
     const grid = detailGrid(raw.data,width,height,edit.whole ? {left:0,top:0,width,height} : edit.crop);
     landmarks = details.map(({cell, strength, x, y}) => ({x, y, weaker:strength>=900 && grid[cell]<strength*.38}));
+  }
+  // Compare only retained details on the same pixel grid. This is an
+  // advisory for the reviewer, not a verdict about the generated image.
+  const radius=Math.max(8,Math.min(64,Math.round(Math.min(width,height)*.034)));
+  for(const part of parts ?? []){
+    if(part.intent!=='保留' || part.basis!==1) continue;
+    const cx=Math.round(part.x*width), cy=Math.round(part.y*height);
+    const energy=data=>{
+      let sum=0,count=0;
+      for(let y=Math.max(1,cy-radius);y<Math.min(height-1,cy+radius);y++){
+        for(let x=Math.max(1,cx-radius);x<Math.min(width-1,cx+radius);x++){
+          const i=4*(y*width+x);
+          if(data[i+3]!==255) continue;
+          for(let k=i;k<i+3;k++) sum+=Math.min(96,Math.abs(4*data[k]-data[k-4]-data[k+4]-data[k-4*width]-data[k+4*width]));
+          count++;
+        }
+      }
+      return count ? sum/(3*count) : 0;
+    };
+    const before=energy(original);
+    if(before>=6 && energy(raw.data)<before*.45) part.weaker=true;
   }
   return {width,height,...(resized && {sourceWidth,sourceHeight}),changed,visible,landmarks,
     outside:edit.whole?null:outside,protectedPixels,protectedChanges};

@@ -32,19 +32,38 @@ export function inspectParts(parts, keepProduct, job, scene) {
   // explicit preservation request but must not override a request to edit.
   const [preset,...notes]=(job.saved.instruction??'').trim().split('\n');
   const preserve=notes.join('').replace(/[，。、,.！!\s]/gu,'');
-  const enabled=Boolean(scene && job.saved.mode!=='scene-local' && keepProduct===true && list.every(p=>p.intent==='保留') &&
+  const joint=job.saved.mode==='scene-local';
+  const [box]=job.annotations;
+  // Only an explicit, bounded edit may share a scene with original-product restoration.
+  const bounded=joint && job.annotations.length===1 && box.tool==='rectangle' &&
+    box.role!=='protect' && !box.angle && box.points.length===2 && box.text.trim() &&
+    list.some(p=>p.intent==='保留') && list.some(p=>p.intent==='修改') &&
+    list.every(p=>{
+      const [[x,y],[u,v]]=box.points;
+      const inside=(p.x-x)*(p.x-u)<=0 && (p.y-y)*(p.y-v)<=0;
+      return Math.abs((x-u)*(y-v))<=.16 && p.intent===(inside?'修改':'保留');
+    });
+  const enabled=Boolean(scene && keepProduct===true &&
     /^智能场景｜(自动匹配|办公桌面|户外露营|城市通勤|居家日常)$/u.test(preset) &&
     /^(?:只换(?:背景|环境|场景))?(?:(?:商品|主体|产品|实物|其他|其余)(?:保持原样|不动|不变|保持不变))?$/u.test(preserve) &&
-    !job.annotations.some(a=>a.text.trim()) && !job.references.length);
-  const id=createHash('sha256').update(JSON.stringify([job.id,list,enabled])).digest('hex').slice(0,20);
-  return {id,parts:list,enabled};
+    (joint ? bounded && !preserve : list.every(p=>p.intent==='保留') && !job.annotations.some(a=>a.text.trim())) &&
+    !job.references.length);
+  // Never narrow a multi-action request or a neutral/metallic recolour.
+  const [change,...keep]=bounded ? box.text.trim().replace(/[。.]$/,'').split(/[，,]/).map(s=>s.trim()) : [];
+  const trimColor=enabled && joint && list.filter(p=>p.intent==='修改').length===1 &&
+    /^(?:请)?(?:只|仅)(?:把|将)?(?:[\p{Script=Han}]{1,5}的)?[深浅亮暗酒天宝墨湖玫]?[红橙黄绿青蓝紫粉]色(?:斜向?|侧边|前袋)?(?:拉链|织带|滚边|镶边|饰条|缝线|包边|肩带|绳带|提手)(?:改为|改成|换成|变成)[深浅亮暗酒天宝墨湖玫]?[红橙黄绿青蓝紫粉]{1,2}色$/u.test(change) &&
+    keep.every(clause=>clause.replace(/^(?:保留|保持)/,'').replace(/(?:不变|不动)$/,'').split(/[和与及、]/).every(
+      term=>/^(?:[上下左右]方)?[黑白灰银金]?色?(?:面料|织纹|纹理|拉链|织带|拉头|五金|材质|金属|配件)$/.test(term)));
+  const id=createHash('sha256').update(JSON.stringify([job.id,list,enabled,...(trimColor?['trim']:[])])).digest('hex').slice(0,20);
+  return {id,parts:list,enabled,...(trimColor && {trimColor})};
 }
 
 // Crops are inspection evidence only. No graphic or pointer enters the model's input list.
 export async function inspectionSheet(input, crop, spots) {
   if (!spots.length) return;
-  const tile=256, gap=4, cols=Math.min(spots.length,3,Math.ceil(Math.sqrt(spots.length)));
+  const gap=4, cols=Math.min(spots.length,3,Math.ceil(Math.sqrt(spots.length)));
   const side=Math.min(crop.width,crop.height,Math.max(64,Math.min(420,Math.round(Math.max(crop.width,crop.height)*.24))));
+  const tile=Math.max(256,side);
   const raw=await sharp(input,{limitInputPixels:16_000_000}).toColourspace('srgb').ensureAlpha().raw().toBuffer({resolveWithObject:true});
   const layers=[];
   for (const [i,p] of spots.entries()){
@@ -72,7 +91,7 @@ export function partChecks(plan, inspectionId, results) {
 
 // Restore only the interior of a same-view opaque item on a studio background.
 // Keep the generated contour, holes, contact shadow and surroundings.
-export async function protectScene(original, image, approved) {
+export async function protectScene(original, image, approved, editMask, trimColor=false) {
   const skip=reason=>({image, protection:{applied:false,reason}});
   if (approved!==true) return skip(approved==='review'?'有部件未通过核对':'未确认同角度不透明单品或另有修改要求');
   const result=await sharp(image).toColourspace('srgb').ensureAlpha().raw().toBuffer({resolveWithObject:true});
@@ -80,6 +99,8 @@ export async function protectScene(original, image, approved) {
   const scaled=(w!==original.info.width||h!==original.info.height);
   if (Math.min(w,h,original.info.width,original.info.height)<180 ||
       Math.abs(w*original.info.height/h/original.info.width-1)>.01) return skip('画幅或尺寸不适合原位合成');
+  if (editMask && (editMask.length!==original.info.width*original.info.height || !editMask.some(Boolean)))
+    return skip('未能确认修改范围');
   const src=scaled ? await sharp(original.data,{raw:original.info}).resize(w,h,{fit:'fill'}).raw().toBuffer() : original.data;
   const dst=result.data;
   const diff=(a,b,i,j)=>Math.max(Math.abs(a[i]-b[j]),Math.abs(a[i+1]-b[j+1]),Math.abs(a[i+2]-b[j+2]));
@@ -151,6 +172,41 @@ export async function protectScene(original, image, approved) {
     if(diff(src,dst,i*4,i*4)>32) moved++;
   }
   if(moved<outside*.08) return skip('背景变化不足，需复核场景');
+  let trim=false;
+  if (editMask) {
+    // Exclude the real mask after matching the silhouette. Do not count the
+    // internal boundary as evidence of a correctly aligned product.
+    const sx=original.info.width/w, sy=original.info.height/h;
+    const sample=i=>editMask[Math.floor((Math.floor(i/w)+.5)*sy)*original.info.width+Math.floor((i%w+.5)*sx)];
+    const chroma=(data,k)=>Math.max(data[k],data[k+1],data[k+2])-Math.min(data[k],data[k+1],data[k+2]);
+    // Saturated trim on neutral fabric. Require overlapping colour evidence in
+    // both files. A weak signal keeps the full original edit range.
+    if(trimColor){
+      let total=0,oldColor=0,newColor=0,changed=0;
+      for(let i=0;i<n;i++){
+        if(!sample(i)) continue;
+        const k=i*4,a=chroma(src,k)>=42,b=chroma(dst,k)>=42;
+        total++;oldColor+=a;newColor+=b;
+        if(a && b && diff(src,dst,k,k)>55) changed++;
+      }
+      trim=changed>=24 && changed>=Math.max(oldColor,newColor)*.3 &&
+        Math.max(oldColor,newColor)<total*.3;
+    }
+    let edited=0;
+    for(let i=w;i<n-w;i++){
+      if(!depth[i]) continue;
+      if(sample(i) && (!trim || chroma(src,4*i)>18 || chroma(dst,4*i)>18)) { depth[i]=0; edited++; }
+      else depth[i]=Math.min(depth[i],depth[i-1]+1,depth[i-w]+1);
+    }
+    if(!edited) return skip('修改范围与商品没有重叠');
+    core=0;
+    for(let i=n-w-1;i>=w;i--) {
+      if(!depth[i]) continue;
+      depth[i]=Math.min(depth[i],depth[i+1]+1,depth[i+w]+1);
+      if(depth[i]>inset) core++;
+    }
+    if(core<n*.025) return skip('可保留的商品区域太小');
+  }
   for(let i=0;i<n;i++){
     if(depth[i]<=pad) continue;
     const k=i*4;
@@ -158,5 +214,5 @@ export async function protectScene(original, image, approved) {
     for(let c=k;c<k+3;c++) dst[c]=Math.round(dst[c]+(src[c]-dst[c])*t);
   }
   const output=await sharp(dst,{raw:result.info}).png().toBuffer();
-  return {image:output,protection:{applied:true,scaled,core,edgeMatch:matches/edges}};
+  return {image:output,protection:{applied:true,scaled,core,...(editMask && {joint:true}),...(trim && {trim}),edgeMatch:matches/edges}};
 }
