@@ -15,7 +15,7 @@ export function readAnnotations(value, instruction = '') {
   const validLine = points => Array.isArray(points) && points.length > 0 && points.length <= 1500 &&
     points.every(point => Array.isArray(point) && point.length === 2 && point.every(unit));
   if (!Array.isArray(items) || !items.length || items.length > 8 || items.some(item =>
-    !item || typeof item.text !== 'string' || (item.role !== 'protect' && !item.text.trim() && !instruction) || item.text.length > 500 ||
+    !item || typeof item.text !== 'string' || (item.role !== 'protect' && !item.text.trim() && !instruction) || item.text.length > 1000 ||
     (item.role !== undefined && (item.role !== 'protect' || item.tool !== 'rectangle')) ||
     !['rectangle', 'brush', 'arrow', 'point'].includes(item.tool) ||
     !validLine(item.points) ||

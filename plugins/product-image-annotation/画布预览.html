@@ -644,6 +644,31 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 #partReview [data-check] small{color:var(--error)}
 #partHint:not(:empty){color:var(--ink);font-size:13px;line-height:1.45;padding:4px 0 9px;overflow-wrap:anywhere}
 #detailViewer:has(#partHint:not(:empty)) #detailScroll{height:calc(80dvh - 142px)}
+#editor #quickSet,#setAdd,#setSave,#setRetry{color:var(--accent);font-weight:600;background:var(--active)}
+#editor #quickSet{white-space:nowrap;padding-inline:8px}
+#imageSet{width:min(530px,calc(100% - 20px));max-height:94dvh;overscroll-behavior:contain}
+#imageSet .dialog-head{margin-bottom:12px}
+.set-line,.set-source,#setProgress{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.set-source{justify-content:flex-start;padding:8px;background:var(--shelf);border-radius:10px}
+.set-source div{min-width:0}
+#setPhoto{width:48px;height:48px;object-fit:contain;border-radius:6px;background:white}
+#setName{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.set-line{margin:12px 0 6px;font-size:13px;font-weight:600}
+#imageSet select,#setRows input{min-width:0;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--surface,transparent);color:inherit;padding:6px;font:inherit;font-size:13px;min-height:35px}
+#imageSet .set-line select{width:auto;max-width:58%}
+#setRows>div{display:grid;grid-template-columns:20px minmax(80px,25%) minmax(0,1fr) 28px;align-items:center;gap:5px;margin-top:6px}
+#setRows button{padding:0;font-size:18px;color:var(--muted)}
+#setRows span{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+#setAdd{font-size:13px;background:none;padding:3px 0;min-height:30px}
+#setText{width:100%;resize:vertical;max-height:24dvh}
+#setHint[data-error],#setCount[data-error]{color:var(--danger,#ab422e)}
+#imageSet .set-end{margin-bottom:0;position:sticky;bottom:0;background:var(--paper);padding:6px 0 0}
+#setSend{flex:none}
+#setProgress{font-size:12px;margin:6px 0;flex-wrap:wrap;gap:5px}
+#setSummary{margin-right:auto;color:var(--muted)}
+#setProgress button{font-size:12px;padding:4px 9px;min-height:32px}
+#setReceipt{font-size:12px;overflow-wrap:anywhere;width:100%;color:var(--accent)}
+@media(max-width:375px){#editor #quickSplit svg{display:none}#editor #quickSet{padding-inline:4px}#setRows>div{gap:3px;grid-template-columns:16px 80px minmax(0,1fr) 24px}}
 </style>
 </head>
 <body>
@@ -751,6 +776,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
           <button id="missingNote" type="button" hidden><span id="remaining"></span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
           <span id="inputHint" class="small" role="status"></span>
           <button id="quickFocus" type="button" aria-label="放大当前选区" title="放大此处，点缩放百分比可恢复全图" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6M10 7v6"/></svg><span>放大此处</span></button>
+          <button id="quickSet" type="button" aria-haspopup="dialog" hidden>一键套图</button>
           <button id="quickSplit" type="button" aria-label="按色拆图" title="按色拆图，沿用常用提示词中的拆单品颜色" aria-haspopup="dialog" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="2" y="5" width="7" height="14" rx="2"/><rect x="15" y="5" width="7" height="14" rx="2"/><path d="M12 3v2m0 4v2m0 4v2m0 3v1"/></svg><span>按色拆图</span></button>
           <button type="button" id="adjustNote" popovertarget="notePanel" aria-label="调整当前选区" aria-expanded="false" hidden><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg><span>调整</span></button>
           <button type="button" id="doneNote" hidden><span id="doneLabel">共用</span><span id="doneDetail">要求</span></button>
@@ -760,11 +786,11 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
           <div id="referenceCard" class="reference-list" role="group" aria-label="参考图，点击预览或说明用途" hidden></div>
           <div id="taskPanel">
             <label id="taskLabel" for="taskText">整图要求</label>
-            <textarea id="taskText" rows="1" maxlength="500" placeholder="说说你想怎么改" aria-describedby="inputHint"></textarea>
+            <textarea id="taskText" rows="1" maxlength="1000" placeholder="说说你想怎么改" aria-describedby="inputHint"></textarea>
           </div>
           <div id="noteInput" hidden>
             <label id="noteLabel" for="noteText">修改说明</label>
-            <textarea id="noteText" rows="1" maxlength="500" placeholder="这里想怎么改？" aria-describedby="inputHint"></textarea>
+            <textarea id="noteText" rows="1" maxlength="1000" placeholder="这里想怎么改？" aria-describedby="inputHint"></textarea>
           </div>
           <div class="compose-actions">
             <div class="reference">
@@ -801,6 +827,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
     </div>
   </section>
   <section id="run" hidden aria-label="修图结果">
+    <div id="setProgress" hidden><span id="setSummary" role="status"></span><button type="button" id="setRetry" hidden>仅重试这张</button><button type="button" id="setSave" disabled>下载整套</button><div id="setReceipt" role="status"></div></div>
     <nav id="batchBar" aria-label="同批商品" hidden></nav>
     <details id="quality" hidden><summary id="qualityTitle"></summary><div id="partReview"></div><span id="qualityDetails"></span></details>
     <div id="exportMessage" hidden>
@@ -835,7 +862,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
             <select id="followTarget" aria-label="选择继续修改的区域" hidden></select>
           </div>
           <div class="follow-input">
-            <textarea id="followText" rows="1" maxlength="500" placeholder="在这张成图上继续改…" aria-describedby="followHint"></textarea>
+            <textarea id="followText" rows="1" maxlength="1000" placeholder="在这张成图上继续改…" aria-describedby="followHint"></textarea>
             <button type="button" id="followSend" class="primary" disabled aria-keyshortcuts="Meta+Enter">发送</button>
           </div>
         </div>
@@ -869,7 +896,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   </div>
   <form id="promptEditor" hidden>
     <label>名称<input id="promptName" type="text" required maxlength="40" placeholder="例如，白底图"></label>
-    <label>常用要求<textarea id="promptBody" rows="4" required maxlength="500" placeholder="只保存这段文字"></textarea></label>
+    <label>常用要求<textarea id="promptBody" rows="4" required maxlength="1000" placeholder="只保存这段文字"></textarea></label>
     <div class="dialog-actions">
       <button type="button" id="deletePrompt" class="quiet">删除</button>
       <button type="button" id="resetPrompt" class="quiet" hidden>恢复默认</button>
@@ -964,6 +991,17 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   <div id="detailScroll" tabindex="0" aria-label="拖动或用方向键查看细节"><img id="detailPhoto" alt="成图细节" draggable="false"></div>
   <p class="small">拖动查看 · 按 Esc 返回</p>
 </dialog>
+<dialog id="imageSet" aria-labelledby="setTitle">
+  <div class="dialog-head"><h2 id="setTitle">一键套图</h2><button id="setClose" type="button" aria-label="关闭套图">×</button></div>
+  <div class="set-source"><img id="setPhoto" alt="套图原图"><div><strong id="setName"></strong><div class="small">每张都用这张原图，保留当前草稿</div></div></div>
+  <div class="set-line"><b>出图清单</b><select id="setTemplate" aria-label="套图模板"><option value="3">基础 3 张</option><option value="5">商品展示 5 张</option><option value="9">详情页 9 张</option><option value="" disabled>自定义</option></select></div>
+  <div id="setRows"></div>
+  <button id="setAdd" type="button">＋ 添加一张</button>
+  <div class="set-line"><label for="setReturn">生成后回到画布</label><select id="setReturn"></select></div>
+  <div class="set-line"><label for="setText">整套共用要求</label><span class="small" id="setCount"></span></div>
+  <textarea rows="3" id="setText" placeholder="例如，保持商品原色和材质，统一用自然光，不加文字" aria-describedby="setCount"></textarea>
+  <div class="set-line set-end"><span id="setHint" class="small" role="status"></span><button id="setSend" type="button" class="primary">生成套图</button></div>
+</dialog>
 <dialog id="colorSplit" aria-labelledby="splitTitle">
   <div class="dialog-head"><h2 id="splitTitle">拆单品颜色</h2><button id="splitClose" aria-label="关闭拆色">×</button></div>
   <div id="splitBody">
@@ -985,7 +1023,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
     <button id="recentPhotos">从修图记录选</button></div>
   <div id="batchHistory" hidden></div>
   <label for="batchText">每张都要怎么改？</label>
-  <textarea rows="2" maxlength="500" id="batchText" placeholder="例如，保留商品材质和光影，主体改成墨绿色"></textarea>
+  <textarea rows="2" maxlength="1000" id="batchText" placeholder="例如，保留商品材质和光影，主体改成墨绿色"></textarea>
   <div class="batchActions"><span id="batchHint" class="small" role="status"></span>
     <button id="batchSend" class="primary" disabled>批量发送</button></div>
 </dialog>

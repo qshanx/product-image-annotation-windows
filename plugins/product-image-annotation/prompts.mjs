@@ -25,8 +25,8 @@ export async function prompts({action, id, name, text, revision}) {
   const file = path.join(dir, id + '.json');
   const temp = file + '.tmp';
   if (action !== 'remove' && (typeof name !== 'string' || !name.trim() || name.length > 40 ||
-      typeof text !== 'string' || !text.trim() || text.length > 500)) {
-    throw new Error('请填写标题（40 字内）和常用要求（500 字内）。');
+      typeof text !== 'string' || !text.trim() || text.length > 1000)) {
+    throw new Error('请填写标题（40 字内）和常用要求（1000 字内）。');
   }
   const item = action === 'remove' ? {} : {id, name: name.trim(), text: text.trim(), updated: Date.now(), revision:randomUUID()};
   try {

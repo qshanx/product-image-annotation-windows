@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, lstat, mkdir, open, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { constants, lstat, mkdir, open, readFile, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -184,4 +184,34 @@ export async function exportFinal(job, action) {
     await rename(tmp, receipt);
   } catch { await unlink(tmp).catch(() => {}); }
   return { status: 'saved', path: saved };
+}
+
+
+export async function exportSet(members, labels) {
+  const base = await downloads();
+  if (!path.isAbsolute(base)) throw Error('无法确认下载文件夹。');
+  if (base === path.join(homedir(),'Downloads')) await mkdir(base,{recursive:true});
+  const name = suggestedName(members[0].name).replace(/-修改图\.png$/, '-套图');
+  let folder;
+  for (let i=0;i<500;i++) {
+    const target=path.join(base,name+(i?' ('+i+')':''));
+    try { await mkdir(target,{mode:0o700});folder=target;break; }
+    catch(e) { if(e.code!=='EEXIST')throw e; }
+  }
+  if (!folder) throw Error('同名套图太多，请整理下载文件夹。');
+  const copied=[];
+  try {
+    for (const [i,member] of members.entries()) {
+      const source=await exportFinal(member,'source');
+      const file=path.join(folder,String(i+1).padStart(2,'0')+'-'+labels[i]+'.png');
+      const bytes=await readRegular(source.path,member.result.size);
+      await save(file,bytes,false);
+      copied.push(file);
+    }
+    return {status:'saved',folder:path.basename(folder),count:copied.length,path:folder};
+  } catch {
+    for(const file of copied)await unlink(file).catch(()=>{});
+    await rmdir(folder).catch(()=>{});
+    throw Error('套图未完整保存。原单保留，请检查磁盘空间与下载权限。');
+  }
 }

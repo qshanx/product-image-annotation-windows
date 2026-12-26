@@ -1,25 +1,25 @@
 {
-  "version": "0.4.40",
+  "version": "0.4.41",
   "files": {
-    "annotation.js": "775ddbce23e180a15a9be02824dc5c1456726a22b4b008dd40dca4fb52a6b261",
+    "annotation.js": "1665eda7920d3377f09cb2707984d1b9f534a2be2b9becd57207ea1738b35e98",
     "auto-update.mjs": "22f706b694109f641af37d10bfd3c36c80e801280dd08eb1628c0e43b870bfd8",
-    "backend.mjs": "0edb2460368533653266dacdad0048628a3436d59d5c87b2ce4bae6668369994",
+    "backend.mjs": "b52fc0c62502b5d4dff8e036ba8b770b5b442a2b91c566aa0fcafdaff5410a10",
     "design-libs/NOTICES.txt": "3b85a6d76f0ee959e395ddbd90a7054662499f0dac17223cb41e2ad105121cb8",
     "design-libs/pdfium.cjs": "50d76dcf9105cbb8bd99a2d1c38d0c10db02d017cb4779a24b325c8cf99ef230",
     "design-libs/pdfium.wasm": "beeaf5bbff216d555fecec7cd486072838c4632a2272d31b52ef1fd05008fe7c",
     "design-libs/psd.cjs": "ee6d2e34fcb922f0da03781a6f94e1f2e03c436d2012d1c4a925d44aa5c64aae",
     "design-reference.mjs": "d576f17de573018c3abda141f5b0d5eb144abdf7047cda1bcb7f374ff6f10060",
     "design-render.mjs": "c5b0f8d32ca010da9ddf783e4a5e00b771259a022da0c1caebf26bc62484118c",
-    "export.mjs": "36b1326f043df576229dd640d3b5edab7df6115c27131022561f82af697880af",
-    "local-edit.mjs": "b8c5979e88f68e5b9b8aa7257f6995c932d8be2005de17f69f2a10831bf7f3da",
+    "export.mjs": "bc9bd8145b41c81ffb6f0e08ef2360d3343090ed3abc123d72fcb219b6b0cfca",
+    "local-edit.mjs": "9ebe37aaa8f64df16138acccf37ce9ff9b610645d5ced65cd7c43927c29fe4e2",
     "mcp.json": "96d27fb3f93d75d4176557902f30165c4c008c084345aaef14829e47a80563be",
-    "plugin.json": "628449f308faa43e97532eb921735cac9aa3befcef3dc0df6634629f9a11387d",
+    "plugin.json": "bc5b73b70373a1f362652d656c318531df1db8734612c844c2f094fb6295047f",
     "product-detail.mjs": "6f5d0971453864f0cf7d603becf7e80cec993fee7860bb4aaecf05c74ad0863b",
-    "prompts.mjs": "2d9e7002c1b8b69d89ed7ff3884dc4a64cba5467661410c345d8e4f4b3ab68e6",
-    "skills/product-image-workbench/SKILL.md": "54937a439d0ffc856d397525cd1e6990b6c9d6f3a67c722f8fcfd9ce10227c21",
+    "prompts.mjs": "0de31a0642d235d7618906335aef2dc41e7ad065887057c1503c46a2b73f8296",
+    "skills/product-image-workbench/SKILL.md": "c33ec2a0eae221b2996ba6eb97a16b52388e7d03e9d317f33459111ec7845e34",
     "skills/product-logo-replace/SKILL.md": "a198b9f2fbac726ab429071a999f92016ed3b8d30bbdc6db99e7c6ee8ff66505",
     "skills/product-logo-replace/references/replace-logo.md": "133546876201e657988d0fda1c74511453fc5d363a0da8e8e9d8b5358141ffc5",
     "vector.mjs": "60f020c8a816463e41b5e29da1d0699621790a83022edf1ec2009f90d0dc963b",
-    "画布预览.html": "77ace995cf05cf62c3cbb479101208f5ad7d72e54a0fb40bc69bcd423f9e6913"
+    "画布预览.html": "0fabb769eac92422afd27e734bf3127549bf71f7d9cd92b0e80acee0afd874eb"
   }
 }
