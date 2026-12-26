@@ -416,7 +416,10 @@ async function verify() {
       assert(detail.inspectionId && detail.imagePrompt.includes(shared));
       assert(detail.imagePrompt.includes(['白底主图','使用场景','局部细节'][index]));
       const image=path.join(path.dirname(detail.files['source.png']),'test.png');
-      await sharp({create:{width:512,height:512,channels:3,background:['#1544bf','#1850c1','#215edd'][index]}}).png().toFile(image);
+      const patch=await sharp(png).resize(352,352).png().toBuffer();
+      await sharp({create:{width:512,height:512,channels:3,background:['#ffffff','#a3bdb8','#d9bfac'][index]}})
+        .composite([{input:patch,gravity:'center'}]).png().toFile(image);
+      assert.notEqual(getSha(await fs.readFile(image)),getSha(png));
       const ready=(await tool(host,threadId,'finish_product_image_edit',{id:job,candidatePath:image,inspectionId:detail.inspectionId,partResults:['符合'],detailReview:'Synthetic fixture'})).structuredContent;
       images.push(await fs.readFile(ready.output));
       assert.equal(await el('runId').textContent(),orders[1]);
