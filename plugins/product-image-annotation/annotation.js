@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const version = '0.4.40';
+  const version = '0.4.41';
   const windowsKeys = /^Win/i.test(navigator.userAgentData?.platform || navigator.platform);
   for (const id of ['primary','followSend']) $(id).setAttribute('aria-keyshortcuts', windowsKeys ? 'Control+Enter' : 'Meta+Enter');
   $('canvasVersion').textContent = 'v' + version;
@@ -475,6 +475,8 @@
     $('quickFocus').hidden = !annotations[selected] || wholeImage(annotations[selected]);
     $('quickFocus').disabled = busy || composing;
     $('quickSplit').hidden = view !== 'editor' || !connected || !!(count || references.length || pendingReferences);
+    $('quickSet').hidden=$('quickSplit').hidden;
+    $('quickSet').disabled=busy||composing||importing>0||batchLocked;
     $('quickSplit').disabled = busy || composing || importing > 0 || requestingSplit;
     for (const [index, entry] of Array.from($('notes').children).entries()) {
       entry.firstElementChild.toggleAttribute('data-missing', missing.includes(index));
@@ -2988,19 +2990,19 @@
     }
   }
 
-  async function transmit() {
-    if (transmitting || view !== 'run' || record.status !== 'prepared' || record.dispatchPending) return;
+  async function transmit(retry=false) {
+    if (transmitting || view !== 'run' || record.status !== (retry?'failed':'prepared') || record.dispatchPending) return;
     const id = record.id;
     transmitting = true;
     clearTimeout(pollTimer);
     renderRecord();
     notice('正在发送到当前对话…');
     try {
-      const current = (await callTool('claim_product_image_edit_send', { id })).structuredContent;
+      const current = (await callTool('claim_product_image_edit_send', retry?{id,retry:true}:{id})).structuredContent;
       if (record?.id !== id || view !== 'run') return;
       if (current?.id !== id) throw new Error('暂时无法核对这单的状态。');
       record = current;
-      if (!current.send || current.status !== 'prepared') {
+      if (!current.send || (!retry && current.status !== 'prepared')) {
         notice('已核对原单，没有重复发送。');
         return;
       }
@@ -3026,8 +3028,8 @@
       if (response?.isError) {
         const latest = await getJob(id);
         if (record?.id !== id || view !== 'run') return;
-        record = latest.status === 'prepared'
-          ? (await callTool('set_product_image_edit_status', { id, status: 'failed', reason: '对话未接收消息，可恢复原批注后再发。', onlyIfPrepared: true })).structuredContent
+        record = latest.status === 'prepared' || retry && ['submitted','processing'].includes(latest.status)
+          ? (await callTool('set_product_image_edit_status', { id, status: 'failed', reason: '对话未接收消息，可恢复原批注后再发。', onlyIfPrepared: !retry })).structuredContent
           : latest;
         notice();
         return;
@@ -3050,7 +3052,7 @@
     } catch (error) {
       if (record?.id === id && view === 'run') {
         await refreshRecord();
-        if (record?.id === id && record.status === 'prepared') notice(error.message + ' 请先核对聊天，画布不会自动重发。', true);
+        if (record?.id === id && (record.status === 'prepared'||retry)) notice(error.message + ' 请先核对聊天，画布不会自动重发。', true);
       }
     } finally {
       transmitting = false;
@@ -3402,8 +3404,111 @@
       ...photo, name:labels[i]+'-'+photo.name,
       instruction:'本单只输出一张图，仅保留中心约在原图左起 '+Math.round(x*100)+'%、上起 '+Math.round(y*100)+'% 的'+labels[i]+'单品。以原图实物色为准。统一正方形白底，商品最长边占画幅约 80%。\n'+text
     }));
-    if(rows.some(r=>r.instruction.length>500)){$('splitRules').open=true;return splitHint('合并后的要求超过 500 字，请精简后发送。',true);}
+    if(rows.some(r=>r.instruction.length>1000)){$('splitRules').open=true;return splitHint('合并后的要求超过 1000 字，请精简后发送。',true);}
     await sendBatch(rows,text,labels);
+  };
+
+  const setDialog=$('imageSet');
+  const setTypes={
+    '白底主图':'纯白背景，商品完整居中，保留自然接触阴影。',
+    '使用场景':'按实物用途搭建一个生活场景，完整展示商品，背景自然虚化。',
+    '局部细节':'选择一处清晰可见的工艺或连接部位，近距离放大，保留真实纹理。',
+    '卖点展示':'通过构图展示一个原图可见的特点，不添加未经提供的文案或性能参数。',
+    '尺寸示意':'正视商品，使用简洁标尺线。只标注用户明确提供的实测尺寸，缺失的数值留空，绝不推算。',
+    '自定义':'仅按这一张的补充要求构图。'
+  };
+  const setPresets=['白底主图','使用场景','局部细节','卖点展示','尺寸示意','使用场景','局部细节','卖点展示','使用场景'];
+  let setSource, setRows=[], setChosen;
+  const setHint=(text,error=false)=>{
+    $('setHint').textContent=text;
+    $('setHint').toggleAttribute('data-error',error);
+  };
+  function setState(){
+    const n=setRows.length, length=$('setText').value.length;
+    const missing=setRows.some(r=>r.kind==='自定义'&&!r.extra.trim());
+    $('setCount').textContent=length+' / 1000';
+    $('setCount').toggleAttribute('data-error',length>1000);
+    for(const field of setDialog.querySelectorAll('button,textarea,select,input'))field.disabled=batchLocked;
+    $('setAdd').disabled=batchLocked||n>=9;
+    $('setSend').disabled=batchLocked||n<2||length>1000||missing;
+    $('setSend').textContent=batchLocked?'正在提交…':'生成 '+n+' 张';
+    if(!batchLocked)setHint(length>1000?'共用要求超过 1000 字，请精简。':missing?'请补充自定义图片的要求。':n<2?'请至少选择 2 张。':'一次提交，分别生成 '+n+' 张 PNG。',length>1000||missing);
+  }
+  function setOptions(){
+    $('setReturn').replaceChildren(...setRows.map((r,i)=>new Option('第 '+(i+1)+' 张 · '+r.kind,String(i),false,r===setChosen)));
+    setState();
+  }
+  function drawSet(){
+    $('setRows').replaceChildren(...setRows.map((r,i)=>{
+      const line=document.createElement('div'),num=document.createElement('span'),kind=document.createElement('select'),extra=document.createElement('input');
+      const label='第 '+(i+1)+' 张';
+      num.textContent=String(i+1).padStart(2,'0');
+      for(const key of Object.keys(setTypes))kind.add(new Option(key,key));
+      kind.value=r.kind;
+      kind.setAttribute('aria-label',label+'用途');
+      extra.setAttribute('aria-label',label+'补充要求');
+      extra.value=r.extra;extra.maxLength=180;
+      extra.placeholder=r.kind==='自定义'?'这张要怎么拍？':'补充要求（选填）';
+      kind.onchange=()=>{r.kind=kind.value;$('setTemplate').value='';extra.placeholder=r.kind==='自定义'?'这张要怎么拍？':'补充要求（选填）';setOptions();};
+      extra.oninput=()=>{r.extra=extra.value;setState();};
+      line.append(num,kind,extra,batchButton('×','删除'+label,()=>{
+        setRows.splice(i,1);
+        if(setChosen===r)setChosen=setRows[0];
+        $('setTemplate').value='';drawSet();
+      }));
+      return line;
+    }));
+    setOptions();
+  }
+  function useTemplate(){
+    const n=Number($('setTemplate').value);
+    const next=setPresets.slice(0,n).map((kind,i)=>({kind,extra:setRows[i]?.kind===kind?setRows[i].extra:''}));
+    if(setRows.some((r,i)=>r.extra&&!next[i]?.extra)){
+      $('setTemplate').value='';return setHint('有已填写的单张要求，请手动增减图片以保留内容。',true);
+    }
+    setChosen=next[setRows.indexOf(setChosen)]||next[0];setRows=next;drawSet();
+  }
+  $('setTemplate').onchange=useTemplate;
+  $('setAdd').onclick=()=>{
+    if(setRows.length>=9)return;
+    setRows.push({kind:'自定义',extra:''});setChosen??=setRows[0];
+    $('setTemplate').value='';drawSet();$('setRows').lastChild.querySelector('input').focus();
+  };
+  $('setText').oninput=setState;
+  $('setReturn').onchange=()=>{setChosen=setRows[Number($('setReturn').value)];};
+  $('setClose').onclick=()=>setDialog.close();
+  setDialog.oncancel=e=>{if(batchLocked)e.preventDefault();};
+  $('quickSet').onclick=()=>{
+    if(!photo||busy||batchLocked||setDialog.open)return;
+    if(setSource!==photo){
+      setSource=photo;setRows=[];setChosen=undefined;
+      $('setPhoto').src=photo.url;$('setName').textContent=photo.name;
+      $('setTemplate').value='3';$('setText').value=$('taskText').value;
+      useTemplate();
+    }
+    setDialog.showModal();setState();
+  };
+  $('setSend').onclick=async()=>{
+    if(batchLocked||$('setSend').disabled||photo!==setSource||!setChosen)return;
+    const plan={labels:setRows.map(r=>r.kind),returnIndex:setRows.indexOf(setChosen)};
+    const rows=setRows.map(({kind,extra},i)=>{
+      const same=setRows.filter(r=>r.kind===kind);
+      const variant=same.length>1?'同类中的第 '+(same.indexOf(setRows[i])+1)+' 张，'+['以正面为主','换一处环境或部位','换一个使用情境或近景'][same.indexOf(setRows[i])%3]+'，构图与其余图片有区别。':'';
+      return {...photo,region:null,goal:kind+'。'+setTypes[kind]+variant+(extra.trim()?' 本张要求优先：'+extra.trim():'')};
+    });
+    await sendBatch(rows,$('setText').value.trim(),null,plan);
+  };
+  let setExporting=false;
+  $('setSave').onclick=async()=>{
+    if(setExporting||$('setSave').disabled||!record)return;
+    const id=record.id;
+    setExporting=true;$('setSave').disabled=true;
+    $('setReceipt').textContent='正在核对每张终稿…';
+    try{
+      const saved=(await callTool('export_product_image_final',{id,action:'saveSet'},90000)).structuredContent;
+      if(record?.id===id)$('setReceipt').textContent='已保存 '+saved.count+' 张 PNG 到下载文件夹 · '+saved.folder;
+    }catch(e){if(record?.id===id)$('setReceipt').textContent=e.message;}
+    finally{setExporting=false;if(view==='run')batchTabs(record);}
   };
 
   // One active conversation message carries all claimed orders. Never retry an uncertain dispatch.
@@ -3411,11 +3516,13 @@
     if(batchLocked || batchLoading || $('batchSend').disabled) return;
     await sendBatch(photos,$('batchText').value.trim());
   };
-  async function sendBatch(rows,instruction,labels) {
-    const message=labels ? splitHint : batchMessage;
-    const state=labels ? splitState : batchState;
+  async function sendBatch(rows,instruction,labels,plan) {
+    const target=plan?.returnIndex??0;
+    const message=plan ? setHint : labels ? splitHint : batchMessage;
+    const state=plan ? setState : labels ? splitState : batchState;
     const close=()=>{
-      if(labels)splitDialog.close();
+      if(plan){setDialog.close();setSource=null;$('setPhoto').removeAttribute('src');}
+      else if(labels)splitDialog.close();
       else {photos=[];$('batchText').value='';$('batchGrid').replaceChildren();batch.close();}
     };
     batchLocked=true;state();
@@ -3424,16 +3531,16 @@
 
     let attempted=false, failure='';
     try {
-      if(labels){
+      if(labels||plan){
         await flushDraft();
-        if ($('saveStatus').hasAttribute('data-error') || photo!==splitSource) throw Error('原稿未保存，请返回画布确认。');
+        if ($('saveStatus').hasAttribute('data-error') || photo!==(plan?setSource:splitSource)) throw Error('原稿未保存，请返回画布确认。');
       }
       for (const [i,p] of rows.entries()) {
         message('正在保存第 '+(i+1)+' 张…');
         const note=p.region || {tool:'rectangle',points:[[0,0],[1,1]],text:''};
         const args={id:ids[i],name:p.name,instruction:labels?p.instruction:instruction,
-          annotations:JSON.stringify([{...note,batchIds:ids,...(labels?{batchLabels:labels}:{})}])};
-        if(labels && i>0)args.from={id:ids[0],asset:'source'};
+          annotations:JSON.stringify([{...note,batchIds:ids,...(plan?{setPlan:plan,text:p.goal}:{}),...(labels?{batchLabels:labels}:{})}])};
+        if((labels||plan) && i>0)args.from={id:ids[0],asset:'source'};
         else if(p.from)args.from=p.from;
         else args.source=encoded(p.url);
         if(p.region)args.mask=await exportMask([note],p);
@@ -3446,7 +3553,11 @@
         if (!job?.send || job.id!==id) throw Error('投递状态有变化，请到修图记录核对。');
 
       }
-      const text=['请批量修改以下 '+ids.length+' 张商品图。共用要求：'+instruction,
+      const text=plan ? [
+        '请用 $product-image-annotation:product-image-workbench 执行一键套图。同一商品，分别生成 '+ids.length+' 张独立 PNG，禁止拼图。只把第 '+(target+1)+' 张回传画布，不要逐张打开画布。',
+        ...ids.map((id,i)=>'第 '+(i+1)+' 张 · '+plan.labels[i]+' 标注单 '+id),
+        '按清单逐单 read_product_image_edit，看干净原图与近景，带 parts 复读，再按每单 imagePrompt 分别调用内置 ImageGen。核实每张后用 inspectionId 和 partResults 调用 finish_product_image_edit。已有终稿跳过，失败单单独标记 failed 后继续。最后列出所有终稿下载链接，仅展示指定的一张。'
+      ].join('\n') : ['请批量修改以下 '+ids.length+' 张商品图。共用要求：'+instruction,
         ...ids.map((id,i)=>'第 '+(i+1)+' 张'+(labels?'（只保留'+labels[i]+'单品）':'')+'标注单 '+id),
         '逐单调用 read_product_image_edit，分别用各单干净底图调用内置 ImageGen 各生成一张，勿拼图。检查商品结构、材质、文字和边缘后逐单调用 finish_product_image_edit，返回各自下载链接。已有终稿跳过，失败单调用 set_product_image_edit_status 标记 failed，继续其他单。'].join('\n');
       attempted=true;
@@ -3455,9 +3566,9 @@
       if(!response)throw Error('投递未确认，请先核对当前对话。');
       await Promise.allSettled(ids.map(id=>setStatus(id,'submitted')));
       close();
-      await showRecord(ids[0]);
+      await showRecord(ids[target]);
       // A split keeps the composite draft. A new edit should not overwrite it.
-      if(labels && view==='run' && record?.id===ids[0]){
+      if((labels||plan) && view==='run' && record?.id===ids[target]){
         slot=randomId();revision='';storedPhoto=undefined;draftId=undefined;
       }
     } catch(e){
@@ -3466,7 +3577,7 @@
         failure=e.message;
       } else {
         close();
-        await showRecord(ids[0]);
+        await showRecord(ids[target]);
         notice('投递未确认，请核对对话和修图记录，不会自动重发。',true);
       }
     } finally {batchLocked=false;state();if(failure)message(failure,true);}
@@ -3476,8 +3587,19 @@
   function batchTabs(job) {
     clearTimeout(batchTimer);
     if(view!=='run'||record?.id!==job.id)return;
-    const {batchIds:ids,batchLabels:labels}=job.annotations[0]||{},bar=$('batchBar');
-    bar.hidden=!Array.isArray(ids)||!ids.includes(job.id)||ids.length>splitLimit;
+    const {batchIds:ids,batchLabels,setPlan:plan}=job.annotations[0]||{},bar=$('batchBar');
+    const labels=plan?.labels||batchLabels;
+    const isSet=plan&&ids.includes(job.id);
+    const updateSet=()=>{
+      if(!isSet||record?.id!==job.id||view!=='run')return;
+      const done=Array.from(bar.children).filter(b=>b.dataset.done).length;
+      $('setProgress').hidden=false;
+      $('setSummary').textContent='套图 '+done+'/'+ids.length+' · 回传第 '+(plan.returnIndex+1)+' 张';
+      $('setSave').disabled=done!==ids.length||setExporting;
+      $('setRetry').hidden=record.status!=='failed';
+      $('setRetry').disabled=transmitting||busy;
+    };
+    bar.hidden=!Array.isArray(ids)||!ids.includes(job.id)||ids.length>(isSet?9:splitLimit);
     if(bar.hidden)return;
     const owner=JSON.stringify([ids,labels]);
     if(bar.dataset.owner!==owner){
@@ -3506,7 +3628,7 @@
       try{
         const item=id===record.id?record:await getJob(id);
         if(!button.isConnected || record?.id!==job.id || view!=='run')return false;
-        button.textContent=label+' · '+(item.status==='complete'?'已完成':statuses[item.status]?.[0]||'待核实');
+        button.textContent=(isSet?(i+1)+' ':'')+label+' · '+(item.status==='complete'?'已完成':statuses[item.status]?.[0]||'待核实');
         if(item.status==='complete')button.dataset.done='1';
         if(item.status==='failed')return false;
         return id!==job.id&&!button.dataset.done;
@@ -3515,7 +3637,9 @@
         return id!==job.id;
       }
     });
+    updateSet();
     Promise.all(watches).then(active=>{
+      updateSet();
       if(active.some(Boolean)&&record?.id===job.id&&view==='run'&&!document.hidden&&bar.dataset.key===job.id+job.status)
         batchTimer=setTimeout(()=>batchTabs(record),4000);
     });
@@ -3796,6 +3920,8 @@
 
   function displayRecord(next, images) {
     ++change;
+    $('setProgress').hidden=true;
+    $('setReceipt').textContent='';
     $('batchBar').hidden=true;
     $('batchBar').dataset.key='';
     if (!next.annotations[0]?.batchIds) $('batchBar').dataset.owner='';
@@ -3912,7 +4038,8 @@
     }
   }
   $('refreshRun').onclick = refreshRecord;
-  $('retrySend').onclick = transmit;
+  $('retrySend').onclick = ()=>transmit();
+  $('setRetry').onclick = ()=>transmit(true);
   listen(document, 'visibilitychange', () => {
     if (!document.hidden) {
       void refreshRecord();
@@ -3933,7 +4060,11 @@
     editPhoto({
       url, ...(useResult ? resultDimensions(current) : {width:current.width,height:current.height}), name: current.name, from: { id: current.id, asset },
       forceNew: !useResult && current.status === 'complete',
-    }, useResult ? [] : current.annotations, recordImages.references.map(ref => ({...ref})), useResult ? '' : current.instruction);
+    }, useResult ? [] : current.annotations.map(item=>{
+      if(!item.setPlan)return item;
+      const {setPlan,batchIds,...single}=item;
+      return single;
+    }), recordImages.references.map(ref => ({...ref})), useResult ? '' : current.instruction);
     changed();
     if (!useResult) notice('已恢复这单的原图和批注。');
   }
@@ -3979,7 +4110,7 @@
     const insert = original.trim() ? original.trimEnd() + '\n' + text : text;
     if (insert.length > field.maxLength) {
       if (!picker.open) picker.showModal();
-      return promptFeedback('合并后超过 500 字，请先精简当前要求。', true);
+      return promptFeedback('合并后超过 1000 字，请先精简当前要求。', true);
     }
     if (key) {
       const index = recentPrompts.indexOf(key);
@@ -4258,7 +4389,10 @@
           return;
         }
         const { jobs } = await getJob();
-        if (!change && view === 'empty' && jobs[0]) await showRecord(jobs[0].id);
+        if (!change && view === 'empty' && jobs[0]) {
+          const note=jobs[0].annotations[0];
+          await showRecord(note.setPlan?note.batchIds[note.setPlan.returnIndex]:jobs[0].id);
+        }
       }
     } catch (error) {
       if (!connected) {

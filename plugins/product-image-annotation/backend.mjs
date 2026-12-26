@@ -10,7 +10,7 @@ import sharp from 'sharp';
 import { prompts } from './prompts.mjs';
 import { vectorize } from './vector.mjs';
 import { designReference } from './design-reference.mjs';
-import { exportFinal, exportVector, openVector } from './export.mjs';
+import { exportSet, exportFinal, exportVector, openVector } from './export.mjs';
 import { detailPoints, assessResult, applyLocalEdit, isWholeImage, maxEditPixels, prepareLocalEdit, readAnnotations, saveEditInputs } from './local-edit.mjs';
 
 const resourceUri = 'ui://product-image-annotation/canvas.html';
@@ -126,7 +126,7 @@ const tools = [
   {
     name: 'export_product_image_final',
     description: '仅响应用户在本机画布中对当前终稿的保存、打开和定位操作。',
-    inputSchema: input({id:string, action:choice('save','saveAs','open','reveal','source')}, ['id','action']),
+    inputSchema: input({id:string, action:choice('save','saveAs','open','reveal','source','saveSet')}, ['id','action']),
     _meta: appOnly,
   },
   {
@@ -188,7 +188,7 @@ const tools = [
   {
     name: 'claim_product_image_edit_send',
     description: '仅允许一个画布首次投递这张已保存的标注单。不会代发聊天消息。',
-    inputSchema: jobInput,
+    inputSchema: input({id:string,retry:{type:'boolean'}},['id']),
     _meta: appOnly,
   },
   {
@@ -311,8 +311,16 @@ async function writeCache(file, value) {
 
 // The host can deliver a message without returning an acknowledgement. Keep the
 // claim across panels and restarts until a receipt, a read or a result arrives.
-async function claimSend(id, thread) {
+async function claimSend(id, thread, retry) {
   const job = await loadJob(id, thread);
+  if (retry && thread && job.saved?.thread === thread && job.status === 'failed' && suite(job)) {
+    // Only one panel can move this specific failure into a new attempt.
+    try { await rename(path.join(job.dir,'failed.json'),path.join(job.dir,'.retried-'+randomUUID())); }
+    catch(e){if(e.code!=='ENOENT')throw e;return success('已在重试',{...publicJob(await loadJob(id,thread)),send:false});}
+    await writeFile(path.join(job.dir,'submitted'),'',{mode:0o600});
+    const current=await loadJob(id,thread);
+    return success('已认领这张重试',{...publicJob(current),send:!current.result});
+  }
   let claimed = false;
   if (job.status === 'prepared' && !job.dispatchPending) {
     try {
@@ -431,7 +439,7 @@ async function draft({ action, slot = '', revision = '', state, source, referenc
     }
     if (action !== 'save' || typeof state !== 'string' || state.length > 4000) throw new Error('续修草稿无效。');
     const {text, target} = JSON.parse(state);
-    if (typeof text !== 'string' || text.length > 500 || typeof target !== 'string' || !/^[0-7]?$/.test(target)) throw new Error('续修要求无效。');
+    if (typeof text !== 'string' || text.length > 1000 || typeof target !== 'string' || !/^[0-7]?$/.test(target)) throw new Error('续修要求无效。');
     const next = {revision:randomUUID(), state:{text, target}};
     const tmp = file + '.' + next.revision;
     await writeFile(tmp,JSON.stringify(next),{flag:'wx',mode:0o600});
@@ -468,7 +476,7 @@ async function draft({ action, slot = '', revision = '', state, source, referenc
   }
   if (action !== 'save' || typeof state !== 'string' || state.length > 480000) throw new Error('草稿过大，请减少笔画。');
   const next = JSON.parse(state);
-  if (!next?.photo || typeof next.instruction !== 'string' || next.instruction.length > 500 ||
+  if (!next?.photo || typeof next.instruction !== 'string' || next.instruction.length > 1000 ||
       !Array.isArray(next.annotations)) throw new Error('草稿内容不完整。');
   if (next.references !== undefined) {
     if (next.reference) throw new Error('参考图信息冲突。');
@@ -534,11 +542,12 @@ function colorOnly(request) {
 
 async function prepare({ id = randomUUID(), source, mask, annotations, name, reference, referenceName, from, referenceFrom, references = [],
   instruction = '', forceNew = false, continuation = false }, thread) {
-  if (typeof instruction !== 'string' || instruction.length > 500) throw new Error('修改要求限 500 字。');
+  if (typeof instruction !== 'string' || instruction.length > 1000) throw new Error('修改要求限 1000 字。');
   instruction = instruction.trim();
   const points = readAnnotations(annotations, instruction);
   if (points.length > 1 && points.some(isWholeImage)) throw new Error('整图和局部选区请分开提交。');
   const whole = mask === undefined && points.length === 1 && isWholeImage(points[0]);
+  if (points[0].setPlan && !continuation && !suite({annotations:points,id,saved:{whole}})) throw Error('套图信息不完整，请重新选择。');
   const scene = scenePrefix.exec(instruction)?.[1];
   if (instruction.startsWith('智能场景｜') && !scene?.trim()) throw new Error('请重新选择智能场景。');
   if (instruction === '智能场景｜自定义') throw new Error('请写下自定义场景。');
@@ -573,6 +582,10 @@ async function prepare({ id = randomUUID(), source, mask, annotations, name, ref
     }
     // One explicit follow-up per parent, region and request, even across panels.
     const key = createHash('sha256').update(JSON.stringify([thread,from.id,points,instruction])).digest('hex');
+    if (suite(parent)) {
+      delete points[0].setPlan;
+      delete points[0].batchIds;
+    }
     id = [key.slice(0,8),key.slice(8,12),key.slice(12,16),key.slice(16,20),key.slice(20,32)].join('-');
   }
   const dir = directory(id);
@@ -605,7 +618,8 @@ async function prepare({ id = randomUUID(), source, mask, annotations, name, ref
     previous = await loadJob(from.id, thread);
   }
   const batchRoot = previous && whole && from.asset === 'source' && thread &&
-    previous.saved?.thread === thread && splitOrder(previous) &&
+    previous.saved?.thread === thread && (splitOrder(previous) || (suite(previous) &&
+      JSON.stringify(points[0].setPlan)===JSON.stringify(previous.annotations[0].setPlan))) &&
     points[0].batchIds?.[0] === previous.id && points[0].batchIds.includes(id) &&
     JSON.stringify(points[0].batchIds) === JSON.stringify(previous.annotations[0].batchIds) &&
     JSON.stringify(points[0].batchLabels) === JSON.stringify(previous.annotations[0].batchLabels);
@@ -815,6 +829,26 @@ function regionHint(item, job) {
     (item.angle ? '，顺时针角度 ' + item.angle + '°' : '');
 }
 
+function suite(job) {
+  const {batchIds:ids,setPlan:plan,batchLabels}=job.annotations[0]??{};
+  return job.saved?.whole && !batchLabels && Array.isArray(ids) && ids.length>=2 && ids.length<=9 &&
+    ids.includes(job.id) && new Set(ids).size===ids.length && ids.every(id=>typeof id==='string'&&jobPattern.test(id)) &&
+    Array.isArray(plan?.labels) && plan.labels.length===ids.length &&
+    plan.labels.every(label=>typeof label==='string' && /^[一-龥]{2,8}$/.test(label)) &&
+    Number.isInteger(plan.returnIndex) && plan.returnIndex>=0 && plan.returnIndex<ids.length;
+}
+
+async function saveSuite(job,thread) {
+  if (!suite(job)) throw Error('请从套图记录下载。');
+  const {batchIds:ids,setPlan:plan}=job.annotations[0];
+  const members=await Promise.all(ids.map(id=>loadJob(id,thread)));
+  if (!members.every(m=>m.saved?.thread===thread && suite(m) && m.result &&
+      JSON.stringify(m.annotations[0].batchIds)===JSON.stringify(ids) &&
+      JSON.stringify(m.annotations[0].setPlan)===JSON.stringify(plan)))
+    throw Error('本套文件尚未齐全，请查看各张状态。');
+  return exportSet(members,plan.labels);
+}
+
 function splitOrder(job) {
   if (job.saved?.whole && job.saved.splitRetry) return true;
   const first=job.annotations?.[0];
@@ -858,7 +892,7 @@ async function describe({id, parts, keepProduct}, thread) {
   ].join('\n');
   const crop = job.saved?.crop;
   const split = splitOrder(job);
-  const scene = (whole || joint) && !split && scenePrefix.exec(instruction)?.[1];
+  const scene = (whole || joint) && !split && !suite(job) && scenePrefix.exec(instruction)?.[1];
   const planFile=path.join(job.dir,'inspection.json');
   let plan;
   if (!job.result && job.saved?.crop) {
@@ -872,6 +906,8 @@ async function describe({id, parts, keepProduct}, thread) {
   const detailHint = spots.map(p =>
     Math.round(p.u*100)+'% × '+Math.round(p.v*100)+'%').join('、');
   const imagePrompt = job.result ? undefined : [
+    suite(job) && '这是同一商品的一套图片中的单独一张。以当前单的图片用途和单张要求为准，共用要求仅补充风格；不要拼图、加编号或臆造数据。',
+    suite(job) && job.annotations[0].setPlan.labels[job.annotations[0].batchIds.indexOf(id)]==='局部细节' && '只放大原图里真实存在的局部。构图外的部件留在画幅外，不要把它们挪到特写中。原有部件位置关系、间距和数量不变。',
     scene && (scene === '自动匹配'
       ? '先看图 1 的实物，按品类选一个真实使用场景。杯壶可用户外茶歇，箱包可用城市通勤，文具可用办公桌，其他商品按用途匹配。只使用一个合适场景。'
       : '为图 1 布置与商品用途相符的场景：' + scene + '。'),
@@ -1054,6 +1090,7 @@ async function respond({ method, params = {} }) {
           if (!thread) throw new Error('无法核实当前对话，请回到原对话保存。');
           const job = await loadJob(args.id, thread);
           if (!job.result) throw new Error('这单还没有终稿。');
+          if(args.action==='saveSet')return success('套图文件',await saveSuite(job,thread));
           return success('终稿文件', await exportFinal(job, args.action));
         }
         case 'open_product_image_annotation': {
@@ -1066,7 +1103,7 @@ async function respond({ method, params = {} }) {
         case 'product_image_reference': return referenceAsset(args, thread);
         case 'get_product_image_edit': return getJob(args, thread);
         case 'get_product_image_edit_asset': return asset(args, thread);
-        case 'claim_product_image_edit_send': return claimSend(args.id, thread);
+        case 'claim_product_image_edit_send': return claimSend(args.id, thread, args.retry);
         case 'set_product_image_edit_status': {
           if (!['submitted', 'failed'].includes(args.status)) throw new Error('标注单状态无效。');
           const job = await loadJob(args.id, thread);
