@@ -1,0 +1,52 @@
+name: Windows canvas check
+on:
+  push:
+    branches: [codex/windows-0441-verify]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        path_mode: [normal]
+    runs-on: windows-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install verified Codex test executable
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'codex-plugin-verification'
+          New-Item -ItemType Directory -Path $path | Out-Null
+          $exe = Join-Path $path 'codex.exe'
+          Invoke-WebRequest 'https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-x86_64-pc-windows-msvc.exe' -OutFile $exe
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne '69d0b85808aac67e80670ac1ef90f608957f8fb0460ecbb3c88c16d100c39403') {
+            throw 'Codex SHA256 mismatch'
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $path
+      - name: Check public Windows ZIP with no Git on PATH and exercise installed canvas
+        shell: pwsh
+        run: |
+          npm install --prefix "$env:RUNNER_TEMP\browser" --ignore-scripts --no-audit --no-fund playwright-core@1.58.2
+          if ($LASTEXITCODE) { exit 1 }
+          $env:NODE_PATH = "$env:RUNNER_TEMP\browser\node_modules"
+          $zip = Join-Path $env:RUNNER_TEMP 'release.zip'
+          Invoke-WebRequest 'https://github.com/qshanx/product-image-annotation-windows/releases/download/v0.4.41/Product-Image-Annotation-Windows-x64.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '399b748df44faa96c6182c11e0a230aa26b6f38a220680521bd88e48b086510a') { throw 'Windows ZIP digest mismatch' }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\release"
+          $env:RELEASE_PATH = "$env:RUNNER_TEMP\release\Product-Image-Annotation-Windows-x64"
+          $env:ORIGINAL_PATH = $env:Path
+          $env:CHECK_PATH = '${{ matrix.path_mode }}'
+          $env:Path = "$env:RUNNER_TEMP\codex-plugin-verification;$env:SystemRoot\system32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          if (Get-Command git.exe -ErrorAction SilentlyContinue) { throw 'Git already present' }
+          $before = [Environment]::GetEnvironmentVariable('Path','User')
+          & "$env:RELEASE_PATH\bin\node.exe" .\test\canvas-check.cjs
+          $testResult = $LASTEXITCODE
+          $after = [Environment]::GetEnvironmentVariable('Path','User')
+          if (!$after.StartsWith([string]$before) -or $after -notmatch 'ProductImageAnnotation') {throw 'Missing MinGit or user Path changed unexpectedly'}
+          $env:Path += ";$after"
+          if ((Get-Command git.exe).Source -notlike '*ProductImageAnnotation*') {throw 'MinGit was not persisted'}
+          git --version
+          Write-Output 'PASS persisted user MinGit'
+          exit $testResult
