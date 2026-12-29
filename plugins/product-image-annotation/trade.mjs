@@ -189,26 +189,45 @@ export async function tradeRequest(a,thread,api){
   }finally{c.busy=false}
 }
 
-// Use the rectangular body only. Thin handles above the hem must not count towards height.
-async function silhouette(png){
-  const {data,info:{width:w,height:h}}=await sharp(png).flatten({background:'white'}).removeAlpha().raw().toBuffer({resolveWithObject:true});
-  const rows=[];
+// Estimate the white backdrop from the border. Low-contrast products can be lighter than #f2f2f2.
+async function silhouette(png,flat){
+  const {data,info:{width:w,height:h}}=await sharp(png).flatten({background:'white'}).toColourspace('srgb').removeAlpha().raw().toBuffer({resolveWithObject:true});
+  const edge=[];
+  for(let x=0;x<w;x++)edge.push(x*3,((h-1)*w+x)*3);
+  for(let y=1;y<h-1;y++)edge.push(y*w*3,(y*w+w-1)*3);
+  const [r,g,b]=[0,1,2].map(k=>edge.map(i=>data[i+k]).sort((a,b)=>a-b)[Math.floor(edge.length/2)]);
+  const contrast=i=>Math.max(Math.abs(data[i]-r),Math.abs(data[i+1]-g),Math.abs(data[i+2]-b));
+  const noise=edge.map(contrast).sort((a,b)=>a-b)[Math.floor(edge.length*.9)];
+  const weak=Math.min(13,Math.max(2,noise+1));
+  const rows=[],cols=new Uint32Array(w);
+  let strongWidth=0,width=0;
   for(let y=0;y<h;y++){
-    let a=w,b=-1,count=0;
+    const row={y,left:w,right:-1,count:0,dark:0,a:w,b:-1};
     for(let x=0;x<w;x++){
       const i=(y*w+x)*3;
-      if(Math.min(data[i],data[i+1],data[i+2])<242){
-        a=Math.min(a,x);b=x;count++;
-      }
+      if(contrast(i)<=weak)continue;
+      cols[x]++;row.count++;row.left=Math.min(row.left,x);row.right=x;
+      if(Math.min(data[i],data[i+1],data[i+2])<242){row.dark++;row.a=Math.min(row.a,x);row.b=x}
     }
-    rows.push({y,a,b,count});
+    width=Math.max(width,row.count);
+    strongWidth=Math.max(strongWidth,row.dark);
+    rows.push(row);
   }
-  const width=Math.max(...rows.map(r=>r.count));
-  const body=rows.filter(r=>r.count>=width*.84);
-  const top=body[0]?.y, bottom=body.at(-1)?.y;
-  need(width>w*.16 && bottom-top>h*.18,'主体轮廓不清晰，请检查白底图后再合成。');
-  const mid=body[Math.floor(body.length*.5)];
-  return {x:mid.a,y:top,w:mid.b-mid.a+1,h:bottom-top+1,width:w,height:h};
+  const pale=strongWidth<width*.9;
+  let x,y,right,bottom;
+  if(flat){
+    // Only flat bags use the broad rows of the bag body, excluding handles and faint shadows.
+    const body=rows.filter(row=>pale?row.count>=width*.84:row.dark>=strongWidth*.84);
+    const mid=body[Math.floor(body.length*.5)];
+    x=pale?mid.left:mid.a;right=pale?mid.right:mid.b;y=body[0].y;bottom=body.at(-1).y;
+  }else{
+    // Keep curved ends and narrow necks. Ignore isolated specks in the margins.
+    const horizontal=row=>row.count>=Math.max(3,w*.004),vertical=n=>n>=Math.max(3,h*.004);
+    x=cols.findIndex(vertical);right=cols.findLastIndex(vertical);
+    y=rows.findIndex(horizontal);bottom=rows.findLastIndex(horizontal);
+  }
+  need(x>=0&&y>=0&&right-x>w*.025&&bottom-y>h*.025,'主体轮廓不清晰，请检查白底图后再合成。');
+  return {x,y,w:right-x+1,h:bottom-y+1,width:w,height:h,pale};
 }
 export async function tradeStage(job,loadJob){
   const {batchIds:ids,setPlan}=job.annotations[0];
@@ -221,7 +240,7 @@ export async function tradeStage(job,loadJob){
 }
 export async function normalizeWhite(data,{index,plan}){
   if(index>=plan.n||!plan.flat)return data;
-  const b=await silhouette(data);
+  const b=await silhouette(data,plan.flat);
   const ratio=plan.dims[0]/plan.dims[1]/(b.w/b.h);
   need(Math.abs(1-ratio)<.105,'袋身比例偏差超过 10%，请按原始规格重出白底图。');
   const size=Math.max(b.width,b.height);
@@ -260,7 +279,7 @@ async function measurements(data,b,dims){
   const input=await sharp(data).resize(1100,1100,{fit:'inside'}).png().toBuffer();
   return sharp({create:{width:side,height:side,channels:3,background:'white'}}).composite([{input,left:ox,top:oy},{input:svg}]).png().toBuffer();
 }
-async function cover(whites,scene,printed){
+async function cover(whites,scene,printed,pale){
   const layers=[];
   const place=async(buf,left,top,w,h,trim)=>{
     const image=sharp(buf);
@@ -268,7 +287,8 @@ async function cover(whites,scene,printed){
     const {data,info}=await image.resize(w,h,{fit:'inside'}).png().toBuffer({resolveWithObject:true});
     layers.push({input:data,left:Math.round(left+(w-info.width)/2),top:Math.round(top+(h-info.height)/2)});
   };
-  await place(printed,30,38,484,912,true);
+  // Trimming a near-white product after printing can leave only the dark logo.
+  await place(printed,30,38,484,912,!pale);
   await place(scene,535,56,425,425,false);
   const cols=Math.min(4,whites.length),rows=Math.ceil(whites.length/cols),cw=444/cols,ch=391/rows;
   for(const [i,v] of whites.entries())await place(v,526+i%cols*cw,516+Math.floor(i/cols)*ch,Math.floor(cw-12),Math.floor(ch-10),true);
@@ -287,9 +307,9 @@ export async function composeTrade(id,thread,api){
   const files=members.map(j=>path.join(j.dir,api.outputName));
   const whites=await Promise.all(files.slice(0,t.n).map(f=>readFile(f)));
   const scene=await readFile(files[t.n]);
-  const base=whites[0],box=await silhouette(base);
+  const base=whites[0],box=await silhouette(base,t.flat);
   const printed=await inkPrint(base,box,t.svg,t.ink);
-  const results=[printed,await measurements(base,box,t.dims),await cover(whites,scene,printed)];
+  const results=[printed,await measurements(base,box,t.dims),await cover(whites,scene,printed,box.pale)];
   for(const [i,result] of results.entries()){
     const j=members[t.n+i+1];
     if(j.result)continue;
