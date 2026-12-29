@@ -1,0 +1,39 @@
+name: Verify a Windows candidate update
+on:
+  push:
+    branches: [codex/windows-0443-upgrade-check]
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install verified Codex test executable
+        shell: pwsh
+        run: |
+          $path = Join-Path $env:RUNNER_TEMP 'codex-plugin-verification'
+          New-Item -ItemType Directory -Path $path | Out-Null
+          $exe = Join-Path $path 'codex.exe'
+          Invoke-WebRequest 'https://github.com/openai/codex/releases/download/rust-v0.175.0/codex-x86_64-pc-windows-msvc.exe' -OutFile $exe
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne '69d0b85808aac67e80670ac1ef90f608957f8fb0460ecbb3c88c16d100c39403') {
+            throw 'Codex SHA256 mismatch'
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $path
+      - name: Install v0.4.42 from GitHub and verify a saved edit
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: 0.4.43
+        run: |
+          & .\plugins\product-image-annotation\bin\node.exe .\test\candidate-upgrade.cjs prepare
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify the GitHub candidate refresh, old edit and download after restart
+        shell: pwsh
+        env:
+          EXPECTED_VERSION: 0.4.43
+        run: |
+          & .\plugins\product-image-annotation\bin\node.exe .\test\candidate-upgrade.cjs verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
