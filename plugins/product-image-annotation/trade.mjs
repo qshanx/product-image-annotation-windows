@@ -190,7 +190,7 @@ export async function tradeRequest(a,thread,api){
 }
 
 // Estimate the white backdrop from the border. Low-contrast products can be lighter than #f2f2f2.
-async function silhouette(png,flat){
+async function foreground(png){
   const {data,info:{width:w,height:h}}=await sharp(png).flatten({background:'white'}).toColourspace('srgb').removeAlpha().raw().toBuffer({resolveWithObject:true});
   const edge=[];
   for(let x=0;x<w;x++)edge.push(x*3,((h-1)*w+x)*3);
@@ -213,7 +213,12 @@ async function silhouette(png,flat){
     strongWidth=Math.max(strongWidth,row.dark);
     rows.push(row);
   }
-  const pale=strongWidth<width*.9;
+  // A dark horizontal seam may span the full width of an otherwise pale item.
+  const pale=strongWidth<width*.9 || rows.reduce((n,row)=>n+row.dark,0)<rows.reduce((n,row)=>n+row.count,0)*.7;
+  return {w,h,rows,cols,width,strongWidth,pale};
+}
+async function silhouette(png,flat){
+  const {w,h,rows,cols,width,strongWidth,pale}=await foreground(png);
   let x,y,right,bottom;
   if(flat){
     // Only flat bags use the broad rows of the bag body, excluding handles and faint shadows.
@@ -291,7 +296,10 @@ async function cover(whites,scene,printed,pale){
   await place(printed,30,38,484,912,!pale);
   await place(scene,535,56,425,425,false);
   const cols=Math.min(4,whites.length),rows=Math.ceil(whites.length/cols),cw=444/cols,ch=391/rows;
-  for(const [i,v] of whites.entries())await place(v,526+i%cols*cw,516+Math.floor(i/cols)*ch,Math.floor(cw-12),Math.floor(ch-10),true);
+  for(const [i,v] of whites.entries()){
+    const keepCanvas=i===0?pale:(await foreground(v)).pale;
+    await place(v,526+i%cols*cw,516+Math.floor(i/cols)*ch,Math.floor(cw-12),Math.floor(ch-10),!keepCanvas);
+  }
   return sharp({create:{width:1000,height:1000,channels:3,background:'white'}}).composite(layers).png().toBuffer();
 }
 const readTrade=async job=>JSON.parse(await readFile(path.join(job.dir,'trade.json'),'utf8'));
