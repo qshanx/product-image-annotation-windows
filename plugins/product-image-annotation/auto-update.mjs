@@ -122,7 +122,7 @@ export function updateStatus() { return status; }
 
 // Capture the service contract at startup. Codex can retire the old directory
 // before the user finishes editing. No new backend module is imported here.
-const serviceFiles = ['mcp.json', 'backend.mjs', 'auto-update.mjs', 'local-edit.mjs', 'trade.mjs', 'product-detail.mjs', 'prompts.mjs', 'export.mjs', 'vector.mjs',
+const serviceFiles = ['mcp.json', 'backend.mjs', 'auto-update.mjs', 'local-edit.mjs', 'trade.mjs', 'skills/read-1688-product/scripts/offer.mjs', 'product-detail.mjs', 'prompts.mjs', 'export.mjs', 'vector.mjs',
   'design-reference.mjs', 'design-render.mjs', 'design-libs/psd.cjs', 'design-libs/pdfium.cjs', 'design-libs/pdfium.wasm'];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const service = await Promise.all(serviceFiles.map(async file => hash(await readFile(path.join(folder, file)))));

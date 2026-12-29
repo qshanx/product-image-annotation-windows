@@ -1,46 +1,12 @@
 import sharp from 'sharp';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {promisify} from 'node:util';
-import {execFile} from 'node:child_process';
+import {fetchPublic, imageLink, offerFields, publicPage} from './skills/read-1688-product/scripts/offer.mjs';
 import {readFile, writeFile, rm} from 'node:fs/promises';
 import {vectorize} from './vector.mjs';
-const run=promisify(execFile);
-const curl=process.platform==='win32'?path.join(process.env.SystemRoot||'C:\\Windows','System32','curl.exe'):'/usr/bin/curl';
 const catalogs=new Map();
 const need=(ok,msg)=>{if(!ok)throw Error(msg)};
 const number=x=>Number.isFinite(x)&&x>0&&x<=10000;
-async function fetchPublic(url,n){
-  try {
-    // No shell, curlrc, cookies, arbitrary redirects or client-defined hosts.
-    const {stdout}=await run(curl,['-q','-fsS','--proto','=https','--retry','2','--retry-delay','1','--retry-max-time','20','--connect-timeout','7','--max-time','14','--max-filesize',String(n),'--compressed',url],
-      {encoding:'buffer',windowsHide:true,timeout:36500,maxBuffer:n});
-    return stdout;
-  }catch(e){
-    const label=url.includes('alicdn.com/')?'款式图片':'商品页';
-    const reason=e.killed||e.code===28?'连接超时':e.code===22?'服务器拒绝访问':e.code==='ENOENT'?'未找到系统 curl':'网络连接失败';
-    throw Error(label+reason+'。请重新读取或重选该款，尚未提交生图。');
-  }
-}
-function field(doc,key){
-  const i=doc.indexOf('"'+key+'":');
-  if(i<0)return;
-  const start=i+key.length+3;
-  const scalar=doc.slice(start,start+36).match(/^\s*(\d+)(?=\s*[,}])/);
-  if(scalar)return scalar[1];
-  let depth=0,quoted=false;
-  for(let n=start;n<doc.length;n++){
-    const c=doc[n];
-    if(quoted&&c==='\\'){n++;continue}
-    if(c==='"')quoted=!quoted;
-    if(quoted)continue;
-    if(c==='['||c==='{')depth++;
-    if(c===']'||c==='}')depth--;
-    if(!depth&&(c===']'||c==='}'||c==='"')){
-      try{return JSON.parse(doc.slice(start,n+1))}catch{return}
-    }
-  }
-}
 // Only remove an identifiable colour. Unrecognised options must not share one set of dimensions.
 const colourWord=/(?:奶茶杏|月光银|曜石灰|樱花粉|卡其|咖啡|香槟金|玫瑰金|藏青|透明|(?:浅|深|亮|乳|纯|象牙|米|天|宝|酒|墨|军|草|雾霾|湖|海|炭|碳|本|原|藏|水|暗|大|玫|粉|橄榄)?[黑白灰红粉橙黄绿蓝紫棕咖褐青金银杏米茶驼橘彩])色?|(?:black|white|gr[ea]y|red|green|blue|pink|yellow|purple|orange|brown|khaki|beige|navy|silver|gold)\b/i;
 // Read an edge, not the first matching character inside a material or part such as 金属 or 茶隔.
@@ -71,17 +37,13 @@ function readSize(name){
   return {match,sizes,unit:mixed?'mixed':explicit[0]||'',mixed};
 }
 export function parseOffer(doc,offer){
-  const id=field(doc,'offerId');
-  need(id,'1688 未返回公开款式，可能需要登录或验证。没有提交生图。');
-  need(String(id)===offer,'商品编号与链接不一致，请选择同一商品的详情页。');
-  const props=field(doc,'skuProps');
+  const {title,props}=offerFields(doc,offer);
+  need(props.length,'该页面未提供公开款式数据，请补充商品图。');
   const groups=new Map();
-  need(Array.isArray(props),'该页面未提供公开款式数据，请补充商品图。');
   const pictureProp=props.find(p=>Array.isArray(p?.value)&&p.value.some(v=>v?.imageUrl));
   for(const v of (pictureProp?.value||[]).slice(0,350)){
-    const url=String(v?.imageUrl||'').replace(/^\/\//,'https://');
-    if(url.length>1500||url.includes('/../'))continue;
-    if(!/^https:\/\/[a-z0-9-]+\.alicdn\.com\/img\/[\w./@%+!-]+\.(?:jpe?g|png|webp)$/i.test(url))continue;
+    const url=imageLink(v?.imageUrl);
+    if(!url)continue;
     const name=String(v.name||'').split(';')[0].trim().slice(0,95);
     // Keep unbracketed dimensions out of the colour, and never mix unlike units.
     const {match:size,sizes,unit,mixed}=readSize(name);
@@ -108,7 +70,7 @@ export function parseOffer(doc,offer){
     if(!g.items.some(x=>x.name===name&&x.url===url))g.items.push({name,color,url});
   }
   need(groups.size,'没有带独立原图的商品规格，无法自动套图。');
-  return {title:String(field(doc,'offerTitle')||'1688 商品').slice(0,90),offer,groups:[...groups.values()]};
+  return {title:(title||'1688 商品').slice(0,90),offer,groups:[...groups.values()]};
 }
 async function getAsset(item){
   if(!item.bytes){
@@ -133,9 +95,7 @@ export async function tradeRequest(a,thread,api){
       need(typeof a.page==='string' && a.page.length<=1024*1024,'商品款式信息过大，请重新保存商品页。');
       doc=a.page;
     }else{
-      const bytes=await fetchPublic('https://detail.1688.com/offer/'+m[1]+'.html',5*1024*1024);
-      const utf=new TextDecoder('utf8').decode(bytes);
-      doc=/<meta[^>]*charset=["' ]*gb(2312|k|18030)/i.test(utf.slice(0,4000))?new TextDecoder("gb18030").decode(bytes):utf;
+      doc=await publicPage(m[1]);
     }
     const info=parseOffer(doc,m[1]);
     const token=randomUUID();

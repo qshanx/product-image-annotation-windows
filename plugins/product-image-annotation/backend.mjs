@@ -1,3 +1,4 @@
+import {readProduct} from './skills/read-1688-product/scripts/offer.mjs';
 import {tradeRequest,tradeStage,normalizeWhite,composeTrade} from './trade.mjs';
 import { inspectionSchema, inspectParts, inspectionSheet, partChecks, protectScene } from './product-detail.mjs';
 import { checkForUpdate, updateStatus, installedCanvas } from './auto-update.mjs';
@@ -81,6 +82,13 @@ async function localVersions() {
 }
 
 const tools = [
+  {
+    name:'read_1688_product',
+    description:'在普通聊天只读查询一个 1688 商品链接或编号的主图、款式、颜色、尺码和图片地址。不同属性分组独立。filter 用空格分隔同一选项内的关键词。有 nextOffset 则可翻页。需要浏览器时只核对同一商品的可见信息。不会打开画布或生图。',
+    inputSchema:input({url:{type:'string',maxLength:4096},filter:{type:'string',maxLength:100},
+      offset:{type:'integer',minimum:0,maximum:5000},limit:{type:'integer',minimum:1,maximum:50},refresh:{type:'boolean'}},['url']),
+    annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:true},
+  },
   {name:'trade_product_set',description:'读取公开 1688 商品或已保存页面的款式、预览同规格商品或创建外贸套图。',
     inputSchema:input({action:choice('lookup','saved','preview','make'),url:string,page:string,token:string,group:{type:'integer'},indices:{type:'array',items:{type:'integer'}},width:{type:'number'},height:{type:'number'},depth:{type:'number'},ink:string,logo:string,common:string,target:{type:'integer'}},['action']),_meta:appOnly},
   {name:'compose_trade_set',description:'外贸套图专用。白底款和场景完成后传入第一条单号，按实物合成丝印、尺寸和 1000 像素首图，返回独立 PNG 路径。',inputSchema:jobInput},
@@ -1162,6 +1170,10 @@ async function respond({ method, params = {} }) {
       const args = params.arguments ?? {};
       const thread = threadId(params._meta);
       switch (params.name) {
+        case 'read_1688_product': {
+          const info=await readProduct(args,thread);
+          return success(JSON.stringify(info),info);
+        }
         case 'trade_product_set':return success('外贸套图',await tradeRequest(args,thread,{prepare,directory,claimSend}));
         case 'compose_trade_set':{
           const pack=await composeTrade(args.id,thread,{loadJob,finish,outputName});
