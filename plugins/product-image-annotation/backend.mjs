@@ -1,3 +1,4 @@
+import {tradeRequest,normalizeWhite,composeTrade} from './trade.mjs';
 import { inspectionSchema, inspectParts, inspectionSheet, partChecks, protectScene } from './product-detail.mjs';
 import { checkForUpdate, updateStatus, installedCanvas } from './auto-update.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -80,6 +81,9 @@ async function localVersions() {
 }
 
 const tools = [
+  {name:'trade_product_set',description:'读取公开 1688 商品或已保存页面的款式、预览同规格商品或创建外贸套图。',
+    inputSchema:input({action:choice('lookup','saved','preview','make'),url:string,page:string,token:string,group:{type:'integer'},indices:{type:'array',items:{type:'integer'}},width:{type:'number'},height:{type:'number'},depth:{type:'number'},ink:string,logo:string,common:string,target:{type:'integer'}},['action']),_meta:appOnly},
+  {name:'compose_trade_set',description:'外贸套图专用。白底款和场景完成后传入第一条单号，按实物合成丝印、尺寸和 1000 像素首图，返回独立 PNG 路径。',inputSchema:jobInput},
   {
     name: 'open_product_vector',
     description: '打开本对话刚保存的矢量文件，或在所在文件夹中选中它。',
@@ -831,7 +835,7 @@ function regionHint(item, job) {
 
 function suite(job) {
   const {batchIds:ids,setPlan:plan,batchLabels}=job.annotations[0]??{};
-  return job.saved?.whole && !batchLabels && Array.isArray(ids) && ids.length>=2 && ids.length<=9 &&
+  return job.saved?.whole && !batchLabels && Array.isArray(ids) && ids.length>=2 && ids.length<=(plan?.trade?20:9) &&
     ids.includes(job.id) && new Set(ids).size===ids.length && ids.every(id=>typeof id==='string'&&jobPattern.test(id)) &&
     Array.isArray(plan?.labels) && plan.labels.length===ids.length &&
     plan.labels.every(label=>typeof label==='string' && /^[一-龥]{2,8}$/.test(label)) &&
@@ -1084,6 +1088,8 @@ async function finish({ id, candidatePath, detailReview, inspectionId, partResul
   const plan=await optional(readJson(path.join(job.dir,'inspection.json')));
   const parts=partChecks(plan,inspectionId,partResults);
   let rendered=await applyLocalEdit(edited,edit,base);
+  const trade=job.annotations[0]?.setPlan?.trade;
+  if(trade)rendered=await normalizeWhite(rendered,job,{loadJob});
   let imprint;
   if (originalImprint(job)) {
     const restored=await restoreRoundPrint(rendered,path.join(job.dir,refFile(0)));
@@ -1094,7 +1100,12 @@ async function finish({ id, candidatePath, detailReview, inspectionId, partResul
   const scene=(job.saved?.whole || joint) && job.saved.instruction?.startsWith('智能场景｜');
   const {image,protection}=scene ? await protectScene(edit.original,rendered,
     plan?.enabled && (plan.id===inspectionId && parts.every(p=>p.status==='符合') ? true : 'review'), joint ? edit.annotationAlpha : undefined, plan?.trimColor) : {image:rendered};
-  const quality = await assessResult(image, edit, job.annotations, job.saved?.details, parts);
+  // Reframed cutouts and composed layouts don't share the source photo's coordinates.
+  const quality=await assessResult(image,edit,job.annotations,trade?[]:job.saved?.details,trade?undefined:parts);
+  if(trade){
+    const note=job.annotations[0],remain=note.batchIds.length-note.batchIds.indexOf(id);
+    quality.trade=remain===1?'整套合成 · 核对版式':remain===2?'英寸换算 · 核对尺寸':remain===3?'矢量印花 · 核对位置':remain===4?'场景 · 核对使用方式':'白底单品 · 核对实拍';
+  }
   if (job.mode === 'scene-local') quality.mode = job.mode;
   if (protection) quality.protection=protection;
   if (imprint) quality.imprint=imprint;
@@ -1143,6 +1154,11 @@ async function respond({ method, params = {} }) {
       const args = params.arguments ?? {};
       const thread = threadId(params._meta);
       switch (params.name) {
+        case 'trade_product_set':return success('外贸套图',await tradeRequest(args,thread,{prepare,directory,claimSend}));
+        case 'compose_trade_set':{
+          const pack=await composeTrade(args.id,thread,{loadJob,finish,outputName});
+          return success('外贸套图已生成。只展示回传图，其余列出独立文件链接。\n'+pack.files.join('\n'),pack);
+        }
         case 'open_product_vector':
           await openVector(thread,args.token,args.action);
           return success('已请求系统打开');

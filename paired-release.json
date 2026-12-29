@@ -1,9 +1,9 @@
 {
-  "version": "0.4.42",
+  "version": "0.4.43",
   "files": {
-    "annotation.js": "5fc191e00d30302a1527d745b7945ec909bd3648c8cb681be887885958b6b7cc",
-    "auto-update.mjs": "22f706b694109f641af37d10bfd3c36c80e801280dd08eb1628c0e43b870bfd8",
-    "backend.mjs": "f7761f07520dffc9d04c060a06c521706177677bd6225fbe8c5362938dd585ae",
+    "annotation.js": "f76109b53419b1b3d32054daf717f38c4ce9840e4444f4268c500127fc875eb1",
+    "auto-update.mjs": "3a633b766e6cefca94bf1923d95b24e99ff9ceec4204105cff34c31b1dc6f4b1",
+    "backend.mjs": "fc5f1e75afaee4677fba6a3a6e85b32adaacdfb8eda4070463613153868963ab",
     "design-libs/NOTICES.txt": "3b85a6d76f0ee959e395ddbd90a7054662499f0dac17223cb41e2ad105121cb8",
     "design-libs/pdfium.cjs": "50d76dcf9105cbb8bd99a2d1c38d0c10db02d017cb4779a24b325c8cf99ef230",
     "design-libs/pdfium.wasm": "beeaf5bbff216d555fecec7cd486072838c4632a2272d31b52ef1fd05008fe7c",
@@ -13,13 +13,14 @@
     "export.mjs": "bc9bd8145b41c81ffb6f0e08ef2360d3343090ed3abc123d72fcb219b6b0cfca",
     "local-edit.mjs": "9d7d455cd2d2ff8243e803f42d6424a93c6fbcae30b95bc139ac22ca93bf2461",
     "mcp.json": "96d27fb3f93d75d4176557902f30165c4c008c084345aaef14829e47a80563be",
-    "plugin.json": "8e10e7c3025f8592c8d22905c92a46fdfda39dd09fbfbff9e4816cc3ca521e2b",
+    "plugin.json": "170453ffcc4adb27fc70f62b5733e0930b666921769f0d9a163a06c953ea1673",
     "product-detail.mjs": "6f5d0971453864f0cf7d603becf7e80cec993fee7860bb4aaecf05c74ad0863b",
     "prompts.mjs": "0de31a0642d235d7618906335aef2dc41e7ad065887057c1503c46a2b73f8296",
-    "skills/product-image-workbench/SKILL.md": "d32573918839821c61e453936504a5e8f5b031ccbc2f85634aeed79def9fe6e3",
+    "skills/product-image-workbench/SKILL.md": "4e4dfcd1c5f4d186623a961980edadfeba1c3ba996eedd4a3ded6cff717dbc2e",
     "skills/product-logo-replace/SKILL.md": "a198b9f2fbac726ab429071a999f92016ed3b8d30bbdc6db99e7c6ee8ff66505",
     "skills/product-logo-replace/references/replace-logo.md": "133546876201e657988d0fda1c74511453fc5d363a0da8e8e9d8b5358141ffc5",
+    "trade.mjs": "f33668de9544ee72ca33ddd0966398314831b750612dcbe13a483ac63f88b2b2",
     "vector.mjs": "2d84f3d6fd55bae4932187bbb90775bbd8883c77d64341158b6eb4f3e116ae17",
-    "画布预览.html": "ed58303be7f05d563aa2b77e0a3447aeabb1a0ac18a277f0602b89fd1fdc161c"
+    "画布预览.html": "f3845f61294c4892f0756e5d3900595eac8f87526e1220edafe1531911c4bf37"
   }
 }

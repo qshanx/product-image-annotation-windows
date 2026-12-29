@@ -744,6 +744,73 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   <section id="empty" aria-label="打开商品图">
     <div id="waitingLogo" hidden><img alt="待用参考图" id="waitingPreview"><span>参考图已备好，请添加一张商品主图</span><button id="waitingRemove">移除</button></div>
     <button type="button" id="drop" class="empty"><svg aria-hidden="true" width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="30" height="27" rx="6"/><circle cx="13" cy="16" r="2.5"/><path d="M5 29l8-7 5 4 9-10 7 7"/><circle cx="32" cy="30" r="8" fill="var(--accent)" stroke="var(--shelf)"/><path d="M28.5 30h7M32 26.5v7" stroke="var(--on-accent)"/></svg><strong>拖入商品图</strong><span>也可以点击选图，或直接粘贴</span><small class="small">PNG、JPG、WebP、BMP、AVIF、GIF 首帧<br>每张 ≤ 32 MB · 大图自动适配 · 可多选</small></button>
+<style>
+#tradeEntry{display:flex;align-items:center;gap:8px;width:min(100%,520px);margin:18px auto 0;padding:5px 5px 5px 15px;border:1px solid var(--line);border-radius:14px;background:var(--paper)}
+#trResume{width:min(100%,520px);margin:8px auto 0;color:var(--muted);font-size:13px;line-height:1.6}
+#trResume button{font:inherit;color:var(--accent);text-decoration:underline;min-height:32px}
+#tradeEntry:focus-within{outline:2px solid var(--accent)}
+#tradeEntry input{min-width:0;flex:1;color:var(--ink);border:none;background:transparent;font:inherit;font-size:14px;outline:0}
+#tradeEntry strong{letter-spacing:-.55px;color:#cc510e;font-size:16px}
+#tradeEntry button{min-height:36px;white-space:nowrap;padding:7px 12px}
+#tradeDialog{width:min(570px,calc(100vw - 20px));max-height:calc(100dvh - 24px);padding:18px;border-radius:18px;overscroll-behavior:contain;font-size:14px}
+#tradeDialog::backdrop{background:#0a201f65}
+#tradeDialog h2{font-size:19px;letter-spacing:-.4px;margin:0}
+#tradeDialog h3{font-size:14px;margin:0}
+#tradeDialog .trLine{display:flex;align-items:center;gap:10px;justify-content:space-between}
+#tradeDialog small,#trCost,#trHint,#trTitle{font-size:12px;color:var(--muted);line-height:1.55}
+#trTitle{margin:0 0 12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#tradeDialog input:not([type=file]),#tradeDialog select,#tradeDialog textarea{border-radius:8px;border:1px solid var(--line);background:var(--paper);color:var(--ink);padding:7px 9px;min-width:0;min-height:34px;max-width:100%;font:inherit}
+#tradeDialog .trBody{display:grid;grid-template-columns:130px 1fr;gap:15px;margin-bottom:14px;align-items:start}
+#trPhoto{width:130px;height:130px;background:var(--shelf);border-radius:10px;object-fit:contain}
+#trGroup{width:100%;margin:0 0 9px}
+#trChoices{display:flex;gap:6px;flex-wrap:wrap;max-height:136px;overflow:auto;padding:2px}
+#trChoices button{min-height:31px;padding:4px 10px;border:1px solid var(--line);border-radius:20px;font-size:13px}
+#trChoices [aria-pressed=true]{color:var(--accent);background:var(--tint,#e4f4ea);border-color:var(--accent);font-weight:600}
+:root[data-theme=dark] #trChoices [aria-pressed=true]{background:#20463b}
+#tradeDialog .dims{display:flex;gap:7px;margin:6px 0;align-items:center}
+#tradeDialog .dims label{flex:1;min-width:0;display:flex;align-items:center;gap:5px;white-space:nowrap;color:var(--muted)}
+.dims input{width:100%}
+#trBrand{padding:12px 0;margin:12px 0;border-block:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#trLogo{width:60px;height:45px;object-fit:contain;background:#fff;border-radius:5px}
+#trInk{width:41px;padding:3px!important}
+#trCommon{width:100%;resize:vertical;min-height:60px;margin:5px 0 8px}
+#trTarget{max-width:60%!important}
+#trError{color:#b63c2e;font-size:13px}
+#tradeDialog footer{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--paper);padding-top:12px}
+#trSubmit{white-space:nowrap;padding-inline:18px}
+@media(max-width:430px){#tradeDialog .trBody{grid-template-columns:90px 1fr;gap:10px}#trPhoto{width:90px;height:90px}#tradeDialog{padding:13px}#tradeDialog .dims label{display:grid}#tradeEntry strong{display:none}#trCost{max-width:55%}}
+</style>
+<div id="tradeEntry">
+<strong>1688</strong><input id="trURL" type="url" autocomplete="off" placeholder="粘贴 1688 商品链接" aria-label="1688 商品链接"><button class="primary" id="trFind">外贸套图</button>
+</div>
+<div id="trResume" hidden>可在浏览器打开这条链接，完成验证后把商品详情页另存为 HTML。<button id="trPick">选择已保存的商品页</button><input id="trPage" type="file" accept=".html,.htm" hidden></div>
+<dialog id="tradeDialog" aria-labelledby="trHeading">
+<div class="trLine"><h2 id="trHeading">外贸商品套图</h2><button id="trClose" aria-label="关闭外贸套图">✕</button></div>
+<div id="trTitle"></div>
+<div class="trBody">
+<div><img id="trPhoto" alt="款式实拍"><small id="trPrimary"></small><small id="trShown" style="display:block"></small></div>
+<div style="min-width:0"><select id="trGroup" aria-label="选择商品规格"></select><div id="trChoices"></div></div>
+</div>
+<div class="trLine"><h3>核对主体尺寸</h3><small>厘米 → 英寸</small></div>
+<div class="dims">
+<label>宽<input type="number" id="trWidth" min="0.01" step="any"></label>
+<label>高<input type="number" id="trHeight" min="0.01" step="any"></label>
+<label>厚<input type="number" id="trDepth" placeholder="选填" min="0.01" step="any"></label>
+</div>
+<div id="trHint"></div>
+<div id="trBrand">
+<img id="trLogo" alt="印花" hidden>
+<input type="file" accept=".svg,.png,image/svg+xml,image/png" id="trFile" hidden>
+<button class="outline" id="trUpload">＋ 上传 LOGO</button>
+<small style="flex:1">单色丝印 · 正面居中</small>
+<label class="trLine">墨色<input type="color" value="#0e5242" id="trInk"></label>
+</div>
+<div class="trLine"><h3>整套要求</h3><small id="trLimit">0 / 1000</small></div>
+<textarea id="trCommon" rows="2" placeholder="选填，例如保留原色和织纹，场景用自然光"></textarea>
+<div class="trLine"><strong>生成后回到画布</strong><select aria-label="回传图片" id="trTarget"></select></div>
+<div role="status" id="trError"></div>
+<footer><div id="trCost"></div><button class="primary" id="trSubmit" disabled>生成套图</button></footer>
+</dialog>
     <div class="importActions"><button id="beginBatch" class="outline" hidden>批量修图</button><button id="vecBegin" class="outline" hidden>LOGO 转矢量</button></div>
   </section>
   <canvas id="lens" hidden aria-hidden="true" width="264" height="264"></canvas>

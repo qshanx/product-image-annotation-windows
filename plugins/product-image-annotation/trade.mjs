@@ -1,0 +1,252 @@
+import sharp from 'sharp';
+import path from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {promisify} from 'node:util';
+import {execFile} from 'node:child_process';
+import {readFile, writeFile, rm} from 'node:fs/promises';
+import {vectorize} from './vector.mjs';
+const run=promisify(execFile);
+const curl=process.platform==='win32'?path.join(process.env.SystemRoot||'C:\\Windows','System32','curl.exe'):'/usr/bin/curl';
+const catalogs=new Map();
+const need=(ok,msg)=>{if(!ok)throw Error(msg)};
+const number=x=>Number.isFinite(x)&&x>0&&x<=10000;
+async function fetchPublic(url,n){
+  try {
+    // No shell, curlrc, cookies, arbitrary redirects or client-defined hosts.
+    const {stdout}=await run(curl,['-q','-fsS','--proto','=https','--retry','2','--retry-delay','1','--retry-max-time','20','--connect-timeout','7','--max-time','14','--max-filesize',String(n),'--compressed',url],
+      {encoding:'buffer',windowsHide:true,timeout:36500,maxBuffer:n});
+    return stdout;
+  }catch(e){
+    const label=url.includes('alicdn.com/')?'款式图片':'商品页';
+    const reason=e.killed||e.code===28?'连接超时':e.code===22?'服务器拒绝访问':e.code==='ENOENT'?'未找到系统 curl':'网络连接失败';
+    throw Error(label+reason+'。请重新读取或重选该款，尚未提交生图。');
+  }
+}
+function field(doc,key){
+  const i=doc.indexOf('"'+key+'":');
+  if(i<0)return;
+  const start=i+key.length+3;
+  const scalar=doc.slice(start,start+36).match(/^\s*(\d+)(?=\s*[,}])/);
+  if(scalar)return scalar[1];
+  let depth=0,quoted=false;
+  for(let n=start;n<doc.length;n++){
+    const c=doc[n];
+    if(quoted&&c==='\\'){n++;continue}
+    if(c==='"')quoted=!quoted;
+    if(quoted)continue;
+    if(c==='['||c==='{')depth++;
+    if(c===']'||c==='}')depth--;
+    if(!depth&&(c===']'||c==='}'||c==='"')){
+      try{return JSON.parse(doc.slice(start,n+1))}catch{return}
+    }
+  }
+}
+export function parseOffer(doc,offer){
+  const id=field(doc,'offerId');
+  need(id,'1688 未返回公开款式，可能需要登录或验证。没有提交生图。');
+  need(String(id)===offer,'商品编号与链接不一致，请选择同一商品的详情页。');
+  const props=field(doc,'skuProps');
+  const groups=new Map();
+  need(Array.isArray(props),'该页面未提供公开款式数据，请补充商品图。');
+  const pictureProp=props.find(p=>Array.isArray(p?.value)&&p.value.some(v=>v?.imageUrl));
+  for(const v of (pictureProp?.value||[]).slice(0,350)){
+    const url=String(v?.imageUrl||'').replace(/^\/\//,'https://');
+    if(url.length>1500||url.includes('/../'))continue;
+    if(!/^https:\/\/[a-z0-9-]+\.alicdn\.com\/img\/[\w./@%+!-]+\.(?:jpe?g|png|webp)$/i.test(url))continue;
+    const name=String(v.name||'').split(';')[0].trim().slice(0,95);
+    const size=/毫米|mm\b|英寸|inch|英尺|米(?!色)/i.test(name.replace(/厘米/g,''))?null:name.match(/(\d+(?:\.\d+)?)\s*[*xX×]\s*(\d+(?:\.\d+)?)(?:\s*[*xX×]\s*(\d+(?:\.\d+)?))?/);
+    const color=name.split(/[【（(［\[]/)[0].replace(/款$/,'').trim()||name;
+    const spec=name.slice(name.split(/[【（(［\[]/)[0].length).replace(/[【】]/g,' ').replace(/\*/g,' × ').trim()||'按商品图选款';
+    if(!groups.has(spec))groups.set(spec,{spec,dims:size?size.slice(1).map(n=>Number(n)||null):[],items:[]});
+    const g=groups.get(spec);
+    if(!g.items.some(x=>x.name===name&&x.url===url))g.items.push({name,color,url});
+  }
+  need(groups.size,'没有带独立原图的商品规格，无法自动套图。');
+  return {title:String(field(doc,'offerTitle')||'1688 商品').slice(0,90),offer,groups:[...groups.values()]};
+}
+async function getAsset(item){
+  if(!item.bytes){
+    const bytes=await fetchPublic(item.url,8*1024*1024);
+    const raw=sharp(bytes,{limitInputPixels:20000000});
+    const meta=await raw.metadata();
+    need(['jpeg','png','webp'].includes(meta.format)&&meta.width>=180&&meta.height>=180,'商品图不完整，请更换款式。');
+    item.bytes=await raw.autoOrient().resize({width:2400,height:2400,fit:'inside',withoutEnlargement:true}).jpeg({quality:98,chromaSubsampling:'4:4:4'}).toBuffer();
+    if(meta.format==='jpeg'&&(!meta.orientation||meta.orientation===1)&&Math.max(meta.width,meta.height)<=2400)item.bytes=bytes;
+  }
+  return item.bytes;
+}
+export async function tradeRequest(a,thread,api){
+  need(thread,'请在当前对话打开商品图标注。');
+  const now=Date.now();
+  for(const [key,c] of catalogs)if(c.expires<now)catalogs.delete(key);
+  if(a.action==='lookup'||a.action==='saved'){
+    const m=String(a.url).trim().match(/^https:\/\/detail\.1688\.com\/offer\/(\d{6,18})\.html(?:[?#][^\s]*)?$/i);
+    need(m,'请粘贴完整的 https://detail.1688.com/offer/数字.html 商品链接。');
+    let doc;
+    if(a.action==='saved'){
+      need(typeof a.page==='string' && a.page.length<=1024*1024,'商品款式信息过大，请重新保存商品页。');
+      doc=a.page;
+    }else{
+      const bytes=await fetchPublic('https://detail.1688.com/offer/'+m[1]+'.html',5*1024*1024);
+      const utf=new TextDecoder('utf8').decode(bytes);
+      doc=/<meta[^>]*charset=["' ]*gb(2312|k|18030)/i.test(utf.slice(0,4000))?new TextDecoder("gb18030").decode(bytes):utf;
+    }
+    const info=parseOffer(doc,m[1]);
+    const token=randomUUID();
+    for(const [k,v] of catalogs)if(v.thread===thread)catalogs.delete(k);
+    catalogs.set(token,{...info,thread,expires:now+30*60*1000});
+    return {token,offer:info.offer,title:info.title,groups:info.groups.map(g=>({...g,items:g.items.map(({name,color})=>({name,color}))}))};
+  }
+  const c=catalogs.get(a.token);
+  need(c&&c.thread===thread,'商品已过期，请重新读取链接。');
+  const g=Number.isInteger(a.group)&&c.groups[a.group];
+  need(g&&Array.isArray(a.indices)&&a.indices.length>0&&a.indices.length<=16&&new Set(a.indices).size===a.indices.length,'请选择同一规格的 1–16 款。');
+  const items=a.indices.map(i=>{need(Number.isInteger(i)&&g.items[i],'商品规格发生变化，请重选。');return g.items[i]});
+  if(a.action==='preview'){
+    need(items.length===1,'一次预览一个款式。');
+    return {thumb:(await sharp(await getAsset(items[0])).resize(400,400,{fit:'inside'}).jpeg({quality:87}).toBuffer()).toString('base64')};
+  }
+  need(a.action==='make'&&!c.busy&&!c.sent,'此批已提交，请检查修图记录。');
+  need(number(a.width)&&number(a.height)&&(a.depth===undefined||a.depth===0||number(a.depth)),'请核实商品宽、高（厘米）。不清楚的厚度请留空。');
+  need(typeof a.common==='string'&&a.common.length<=1000&&typeof a.ink==='string'&&/^#[a-f0-9]{6}$/i.test(a.ink),'请核对颜色和整套要求。');
+  need(typeof a.logo==='string'&&a.logo.length<4500000,'请上传清晰的单色标志。');
+  c.busy=true;
+  try{
+    const logo=Buffer.from(a.logo,'base64');
+    const meta=await sharp(logo,{limitInputPixels:4000000}).metadata();
+    need(meta.format==='png'&&meta.hasAlpha,'请上传透明底的单色 LOGO。');
+    const {svg}=await vectorize(logo);
+    const alpha=await sharp(Buffer.from(svg)).ensureAlpha().extractChannel('alpha').stats();
+    need(alpha.channels.at(-1).min<5&&alpha.channels.at(-1).max>120,'LOGO 必须有透明背景和清晰图形。');
+    const labels=items.map((v,i)=>{const s=v.color.replace(/[^一-龥]/g,'').slice(0,5);return (s||'款式')+'单品'}).concat(['使用场景','丝印效果','英文尺寸','展示首图']);
+    const n=items.length,ids=labels.map(()=>randomUUID());
+    const target=a.target??ids.length-1;
+    need(Number.isInteger(target)&&target>=0&&target<ids.length,'请选择回传图片。');
+    const setPlan={labels,returnIndex:target,trade:true};
+    const dims=[a.width,a.height,a.depth].filter(Boolean);
+    const model=[];
+    for(const item of items)model.push((await getAsset(item)).toString('base64'));
+    const prepared=[];
+    try{
+      for(const [i,id] of ids.entries()){
+        const goal=i<n?'从此款实拍中提取一个商品，纯白背景正面平视居中。去掉人物、广告及尺寸标注，保留本款原色、比例、接缝与全部配件。所有颜色采用同一机位和构图。':i===n?'只做第一款商品的独立真实使用场景，保证真实尺寸关系，去掉原图标注和广告，不加字。':'由已核实的成品本地合成，不调用模型。';
+        const text=labels[i]+'。'+goal+' 产品主体宽 '+a.width+' cm，高 '+a.height+' cm。';
+        const annotations=JSON.stringify([{tool:'rectangle',points:[[0,0],[1,1]],text,batchIds:ids,setPlan}]);
+        await api.prepare({id,source:model[i]||model[0],name:'1688-'+c.offer+'-'+labels[i],instruction:a.common,annotations,forceNew:true},thread);
+        prepared.push(id);
+      }
+      await writeFile(path.join(api.directory(ids[0]),'trade.json'),JSON.stringify({offer:c.offer,flat:/帆布袋|手提袋|帆布包/.test(c.title),ids,labels,dims,ink:a.ink,svg,n,thread}),{flag:'wx',mode:0o600});
+      for(const id of ids)need((await api.claimSend(id,thread)).structuredContent.send,'此单已提交，请查看修图记录。');
+    }catch(e){for(const id of prepared)await writeFile(path.join(api.directory(id),'failed.json'),JSON.stringify({reason:'整套准备未完成，未发送。'}),{flag:'wx'}).catch(()=>{});throw e}
+    c.sent=true;
+    return {ids,labels,target,count:n+1};
+  }finally{c.busy=false}
+}
+
+// Use the rectangular body only. Thin handles above the hem must not count towards height.
+async function silhouette(png){
+  const {data,info:{width:w,height:h}}=await sharp(png).flatten({background:'white'}).removeAlpha().raw().toBuffer({resolveWithObject:true});
+  const rows=[];
+  for(let y=0;y<h;y++){
+    let a=w,b=-1,count=0;
+    for(let x=0;x<w;x++){
+      const i=(y*w+x)*3;
+      if(Math.min(data[i],data[i+1],data[i+2])<242){
+        a=Math.min(a,x);b=x;count++;
+      }
+    }
+    rows.push({y,a,b,count});
+  }
+  const width=Math.max(...rows.map(r=>r.count));
+  const body=rows.filter(r=>r.count>=width*.84);
+  const top=body[0]?.y, bottom=body.at(-1)?.y;
+  need(width>w*.16 && bottom-top>h*.18,'主体轮廓不清晰，请检查白底图后再合成。');
+  const mid=body[Math.floor(body.length*.5)];
+  return {x:mid.a,y:top,w:mid.b-mid.a+1,h:bottom-top+1,width:w,height:h};
+}
+export async function normalizeWhite(data,job,api){
+  const note=job.annotations[0];
+  if(!note.setPlan?.trade||!note.batchIds?.includes(job.id))return data;
+  const root=await api.loadJob(note.batchIds[0],job.saved.thread);
+  const plan=await readTrade(root);
+  if(plan.ids.indexOf(job.id)<0||plan.ids.indexOf(job.id)>=plan.n)return data;
+  if(!plan.flat)return data;
+  const b=await silhouette(data);
+  const ratio=plan.dims[0]/plan.dims[1]/(b.w/b.h);
+  need(Math.abs(1-ratio)<.105,'袋身比例偏差超过 10%，请按原始规格重出白底图。');
+  const size=Math.max(b.width,b.height);
+  const w=Math.round(b.width*ratio);
+  // Correct small deviations in flat, straight-on rectangular products only.
+  const out=Math.max(size,w);
+  return sharp(data).resize(w,b.height,{fit:'fill'}).extend({left:Math.floor((out-w)/2),right:Math.ceil((out-w)/2),
+    top:Math.floor((out-b.height)/2),bottom:Math.ceil((out-b.height)/2),background:'white'}).png().toBuffer();
+}
+async function inkPrint(data,box,svg,ink){
+  const {data:plane,info}=await sharp(data).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  const mark=await sharp(Buffer.from(svg),{density:180}).trim({threshold:5}).png().toBuffer();
+  const {data:stencil,info:s}=await sharp(mark).resize(Math.round(box.w*.50),Math.round(box.h*.45),{fit:'inside'}).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  const left=Math.round(box.x+(box.w-s.width)/2),top=Math.round(box.y+box.h*.46-s.height/2);
+  const colour=Buffer.from(ink.slice(1),'hex');
+  for(let y=0;y<s.height;y++)for(let x=0;x<s.width;x++){
+    const offset=((top+y)*info.width+left+x)*4;
+    const a=.973*stencil[(y*s.width+x)*4+3]/255;
+    if(!a)continue;
+    const light=.58+.46*(plane[offset]*.299+plane[offset+1]*.587+plane[offset+2]*.114)/255;
+    for(let k=0;k<3;k++)plane[offset+k]=Math.min(255,Math.round(plane[offset+k]*(1-a)+a*colour[k]*light));
+  }
+  return sharp(plane,{raw:info}).png().toBuffer();
+}
+const inches=cm=>(cm/2.54).toFixed(2)+'"';
+async function measurements(data,b,dims){
+  const side=1440,scale=1100/Math.max(b.width,b.height),ox=120,oy=76;
+  const x=Math.round(ox+scale*b.x),y=Math.round(oy+scale*b.y),r=Math.round(x+scale*b.w),t=Math.round(y+scale*b.h);
+  const mid=(x+r)/2,cy=(y+t)/2;
+  const vertical=Math.min(1260,Math.max(r+70,Math.round(ox+scale*b.width*.88))),txt=vertical+61;
+  const svg=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1440">'+
+    '<g stroke="#333f40" stroke-width="2.5" fill="none"><path d="M'+x+' 1222v38m0-19H'+r+'m0-19v38M'+(vertical-20)+' '+y+'h40m-20 0V'+t+'m-20 0h40"/></g>'+
+    '<g fill="#243536" font-family="Arial,Helvetica,sans-serif" font-size="40" text-anchor="middle"><text x="'+mid+'" y="1306">Width  '+inches(dims[0])+'</text>'+
+    '<text transform="translate('+txt+' '+cy+') rotate(-90)">Height  '+inches(dims[1])+'</text>'+
+    (dims.length===3?'<text x="'+mid+'" y="1372">Depth  '+inches(dims[2])+'</text>':'')+'</g></svg>');
+  const input=await sharp(data).resize(1100,1100,{fit:'inside'}).png().toBuffer();
+  return sharp({create:{width:side,height:side,channels:3,background:'white'}}).composite([{input,left:ox,top:oy},{input:svg}]).png().toBuffer();
+}
+async function cover(whites,scene,printed){
+  const layers=[];
+  const place=async(buf,left,top,w,h,trim)=>{
+    const image=sharp(buf);
+    if(trim)image.trim({background:'#ffffff',threshold:13});
+    const {data,info}=await image.resize(w,h,{fit:'inside'}).png().toBuffer({resolveWithObject:true});
+    layers.push({input:data,left:Math.round(left+(w-info.width)/2),top:Math.round(top+(h-info.height)/2)});
+  };
+  await place(printed,30,38,484,912,true);
+  await place(scene,535,56,425,425,false);
+  const cols=Math.min(4,whites.length),rows=Math.ceil(whites.length/cols),cw=444/cols,ch=391/rows;
+  for(const [i,v] of whites.entries())await place(v,526+i%cols*cw,516+Math.floor(i/cols)*ch,Math.floor(cw-12),Math.floor(ch-10),true);
+  return sharp({create:{width:1000,height:1000,channels:3,background:'white'}}).composite(layers).png().toBuffer();
+}
+const readTrade=async job=>JSON.parse(await readFile(path.join(job.dir,'trade.json'),'utf8'));
+export async function composeTrade(id,thread,api){
+  need(thread,'请在本对话合成。');
+  const root=await api.loadJob(id,thread);
+  need(root.saved?.thread===thread&&root.annotations[0]?.setPlan?.trade&&root.annotations[0]?.batchIds?.[0]===id,'请使用本套外贸商品的第一条单号。');
+  const t=await readTrade(root);
+  need(t.thread===thread&&t.ids[0]===id,'请核实本套首单编号。');
+  const members=await Promise.all(t.ids.map(x=>api.loadJob(x,thread)));
+  need(members.every(j=>j.saved.thread===thread&&JSON.stringify(j.annotations[0].batchIds)===JSON.stringify(t.ids)&&JSON.stringify(j.annotations[0].setPlan)===JSON.stringify(root.annotations[0].setPlan)),'本套单据不完整。');
+  need(members.slice(0,t.n+1).every(j=>j.result),'请先完成所有单品和场景图。');
+  const files=members.map(j=>path.join(j.dir,api.outputName));
+  const whites=await Promise.all(files.slice(0,t.n).map(f=>readFile(f)));
+  const scene=await readFile(files[t.n]);
+  const base=whites[0],box=await silhouette(base);
+  const printed=await inkPrint(base,box,t.svg,t.ink);
+  const results=[printed,await measurements(base,box,t.dims),await cover(whites,scene,printed)];
+  for(const [i,result] of results.entries()){
+    const j=members[t.n+i+1];
+    if(j.result)continue;
+    const temp=path.join(j.dir,randomUUID()+'.png');
+    await writeFile(temp,result,{mode:0o600,flag:'wx'});
+    try{await api.finish({id:j.id,candidatePath:temp,detailReview:['以矢量轮廓单色丝印，复核墨色和位置','根据确认的厘米数换算英寸','取本套已完成的成品排版'][i]},thread)}
+    finally{await rm(temp,{force:true})}
+  }
+  return {ids:t.ids,labels:t.labels,files,returnIndex:root.annotations[0].setPlan.returnIndex,inches:t.dims.map(inches)};
+}
