@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const version = '0.4.41';
+  const version = '0.4.42';
   const windowsKeys = /^Win/i.test(navigator.userAgentData?.platform || navigator.platform);
   for (const id of ['primary','followSend']) $(id).setAttribute('aria-keyshortcuts', windowsKeys ? 'Control+Enter' : 'Meta+Enter');
   $('canvasVersion').textContent = 'v' + version;
@@ -475,7 +475,7 @@
     $('quickFocus').hidden = !annotations[selected] || wholeImage(annotations[selected]);
     $('quickFocus').disabled = busy || composing;
     $('quickSplit').hidden = view !== 'editor' || !connected || !!(count || references.length || pendingReferences);
-    $('quickSet').hidden=$('quickSplit').hidden;
+    $('quickSet').hidden=view!=='editor'||!connected||!!(count||pendingReferences);
     $('quickSet').disabled=busy||composing||importing>0||batchLocked;
     $('quickSplit').disabled = busy || composing || importing > 0 || requestingSplit;
     for (const [index, entry] of Array.from($('notes').children).entries()) {
@@ -596,7 +596,7 @@
 
   async function localPhoto(file, limit = maxPixels, logo = false) {
     if (!file?.size) throw new Error('图片为空，请重新选择。');
-    if (file.size > (logo ? maxBytes : maxImportBytes)) throw new Error(logo ? 'LOGO 图片不能超过 8 MB。' : '每张图片最多 32 MB，请先缩小文件。');
+    if (file.size > maxImportBytes) throw new Error('每张图片最多 32 MB，请先缩小文件。');
     const format = await imageFormat(file);
     const native = ['png','jpeg','webp'].includes(format);
     if (logo && !native) throw new Error('LOGO 请选择 PNG、JPG 或 WebP 图片。');
@@ -623,11 +623,15 @@
       // Use browser-oriented dimensions, including any EXIF rotation.
       if (decoded) return {name, ...await workingPhoto(data, format, decoded.width, decoded.height, limit, decoded)};
       const width = image.naturalWidth, height = image.naturalHeight;
+      const largeArtwork=logo||limit===maxReferencePixels;
+      if (largeArtwork && width*height>100_000_000) throw new Error('图片超过 1 亿像素，请先缩小尺寸。');
+      if (logo && url) return {url,name,width,height};
       if (url && width * height <= limit) {
         await image.decode();
         return {url, name, width, height};
       }
-      if (logo) throw new Error('请选择不超过 400 万像素的 LOGO。');
+      if (largeArtwork && (logo || width*height>64_000_000))
+        return {name,...await workingPhoto(data,format,width,height,4_000_000)};
       if (width * height > 64_000_000) throw new Error('图片超过 6400 万像素，请先缩小尺寸。');
       return {name, ...await workingPhoto(data, format, width, height, limit)};
     } catch (error) {
@@ -925,7 +929,7 @@
     $('vecInspect').textContent=spot?'下一处 '+(reviewIndex+1)+'/'+spots.length:'定位疑点';
     $('vecCheck').toggleAttribute('data-warning',!sampling && !edited && (ratio>3 || spots.length>0));
     const hint=mode==='diff'?'红色为通道差超过 24，橙色为局部偏色，蓝色为疑似断线。':
-      edited?'颜色已锁定，差异含调色。':drawing.lossy?'压缩图颜色为估算值。':'';
+      edited?'颜色已锁定，差异含调色。':drawing.adaptive?'已拟合色层，改渐变色会替换为实色。':drawing.lossy?'压缩图颜色为估算值。':'';
     const risk=spot?(spot.kind?'检查圈内线条是否断开。':'检查圈内颜色。'):
       spots.length?'请定位复核细线和颜色。':edited?'':'请放大核对细节。';
     const sampleHint=drawing.inkGroups.some(g=>g.before)
@@ -977,14 +981,14 @@
       // Identify the underlying path even if two inks were set to the same RGB.
       let id=0;
       const map=new Image();
-      map.src='data:image/svg+xml;base64,'+btoa(current.svg.replace(/fill="#[a-f0-9]{6}"/gi,()=>
+      map.src='data:image/svg+xml;base64,'+btoa(current.svg.replace(/fill="(?:#[a-f0-9]{6}|url\(#r\d+\))"/gi,()=>
         'fill="rgb('+(++id*18)+',0,0)"'));
       await Promise.all([map.decode(),img.decode()]);
       if(!sampling || current!==drawing || vectorBusy || !vector.open)return;
       const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
       function pixel(src) {
         ctx.clearRect(0,0,1,1);
-        ctx.drawImage(src,-x,-y);
+        ctx.drawImage(src,-x,-y,drawing.width,drawing.height);
         return ctx.getImageData(0,0,1,1).data;
       }
       const layer=pixel(map),color=pixel(img),index=layer[0]/18-1;
@@ -1000,7 +1004,8 @@
     reviewIndex=-1;sampling=false;
     $('vecWork').hidden=false;
     $('vecPick').hidden=true;
-    $('vecMeta').textContent=drawing.width+' × '+drawing.height+' · '+new Set(drawing.inks).size+' 色 · 纯路径';
+    $('vecMeta').textContent=(drawing.scaled||sourceLogo.adapted?'工作图 ':'')+drawing.width+' × '+drawing.height+' · '+
+      (drawing.gradients?.length?'矢量路径＋渐变':new Set(drawing.inks).size+' 色 · 纯路径');
     const actions=$('vecGroups');
     actions.replaceChildren();
     if(drawing.inkGroups.length)actions.append('全图');
@@ -1061,7 +1066,7 @@
       const args={name:logo.name,inks,format,digest:format?drawing.digest:undefined};
       if(logo.from)args.from=logo.from;
       else args.source=encoded(logo.url);
-      const result=(await callTool('vectorize_product_logo',args,45000)).structuredContent;
+      const result=(await callTool('vectorize_product_logo',args,120000)).structuredContent;
       if(format){
         savedVector(result);
         vectorMessage('');
@@ -3414,11 +3419,16 @@
     '使用场景':'按实物用途搭建一个生活场景，完整展示商品，背景自然虚化。',
     '局部细节':'选择一处清晰可见的工艺或连接部位，近距离放大，保留真实纹理。',
     '卖点展示':'通过构图展示一个原图可见的特点，不添加未经提供的文案或性能参数。',
-    '尺寸示意':'正视商品，使用简洁标尺线。只标注用户明确提供的实测尺寸，缺失的数值留空，绝不推算。',
+    '尺寸示意':'正视商品，标注线放在商品外。只用用户提供的实测数值；如果要求英寸，厘米除以 2.54 后保留两位小数并标 "。缺少尺寸时只标英文方向，不写数值、单位或占位符。',
+    '标志丝印':'按标志原稿加印，核对字形、方向、工艺和产品表面受光。未指定颜色时用原色，禁止额外文字。',
+    '组合首图':'仅用本套白底、场景和丝印终稿排版，1000 × 1000 纯白背景，不增加文字、边框或装饰。',
     '自定义':'仅按这一张的补充要求构图。'
   };
   const setPresets=['白底主图','使用场景','局部细节','卖点展示','尺寸示意','使用场景','局部细节','卖点展示','使用场景'];
-  let setSource, setRows=[], setChosen;
+  const printSet=['白底主图','使用场景','标志丝印','尺寸示意','组合首图'];
+  const isLogo=ref=>/logo|标志|商标|徽标|徽章|印花/i.test(ref.purpose);
+  const singleArtwork=list=>list.length===1 && !list[0].purpose?.trim();
+  let setSource, setRows=[], setChosen, setInitialText, suggestTemplate;
   const setHint=(text,error=false)=>{
     $('setHint').textContent=text;
     $('setHint').toggleAttribute('data-error',error);
@@ -3426,13 +3436,20 @@
   function setState(){
     const n=setRows.length, length=$('setText').value.length;
     const missing=setRows.some(r=>r.kind==='自定义'&&!r.extra.trim());
+    const cover=setRows.findIndex(r=>r.kind==='组合首图');
+    const print=setRows.some(r=>r.kind==='标志丝印');
+    const invalid=cover>=0 && (cover!==n-1 || !['白底主图','使用场景'].every(k=>setRows.some(r=>r.kind===k)));
+    const issue=length>1000?'共用要求超过 1000 字，请精简。':missing?'请补充自定义图片的要求。':
+      print&&!references.length?'请先添加标志参考图。':
+      print&&!singleArtwork(references)&&!references.some(isLogo)?'请先在画布把标志参考图的用途设为 LOGO。':invalid?'组合首图请放在最后，并保留白底主图和使用场景。':n<2?'请至少选择 2 张。':'';
+    $('setSourceHint').textContent=references.length?(print?(singleArtwork(references)?'本张参考图仅用于丝印。':'标志仅用于丝印，其他参考图按用途使用。'):'已带入 '+references.length+' 张参考图，按用途使用。'):'每张都用这张原图，保留当前草稿';
     $('setCount').textContent=length+' / 1000';
     $('setCount').toggleAttribute('data-error',length>1000);
     for(const field of setDialog.querySelectorAll('button,textarea,select,input'))field.disabled=batchLocked;
     $('setAdd').disabled=batchLocked||n>=9;
-    $('setSend').disabled=batchLocked||n<2||length>1000||missing;
+    $('setSend').disabled=batchLocked||!!issue;
     $('setSend').textContent=batchLocked?'正在提交…':'生成 '+n+' 张';
-    if(!batchLocked)setHint(length>1000?'共用要求超过 1000 字，请精简。':missing?'请补充自定义图片的要求。':n<2?'请至少选择 2 张。':'一次提交，分别生成 '+n+' 张 PNG。',length>1000||missing);
+    if(!batchLocked)setHint(issue||(cover>=0?'最后用本套成图合成 1000 × 1000 首图。':'一次提交，分别生成 '+n+' 张 PNG。'),!!issue);
   }
   function setOptions(){
     $('setReturn').replaceChildren(...setRows.map((r,i)=>new Option('第 '+(i+1)+' 张 · '+r.kind,String(i),false,r===setChosen)));
@@ -3448,11 +3465,20 @@
       kind.setAttribute('aria-label',label+'用途');
       extra.setAttribute('aria-label',label+'补充要求');
       extra.value=r.extra;extra.maxLength=180;
-      extra.placeholder=r.kind==='自定义'?'这张要怎么拍？':'补充要求（选填）';
-      kind.onchange=()=>{r.kind=kind.value;$('setTemplate').value='';extra.placeholder=r.kind==='自定义'?'这张要怎么拍？':'补充要求（选填）';setOptions();};
+      const coverField=()=>{
+        const cover=r.kind==='组合首图';
+        extra.readOnly=cover;
+        if(cover)extra.placeholder='由本套成图自动排版';
+        else extra.placeholder=r.kind==='自定义'?'这张要怎么拍？':'补充要求（选填）';
+      };
+      coverField();
+      kind.onchange=()=>{
+        if(kind.value==='组合首图'&&r.extra.trim()){kind.value=r.kind;return setHint('请先保留或清空本张补充要求。',true);}
+        r.kind=kind.value;$('setTemplate').value='';coverField();setOptions();
+      };
       extra.oninput=()=>{r.extra=extra.value;setState();};
       line.append(num,kind,extra,batchButton('×','删除'+label,()=>{
-        setRows.splice(i,1);
+        suggestTemplate=false;setRows.splice(i,1);
         if(setChosen===r)setChosen=setRows[0];
         $('setTemplate').value='';drawSet();
       }));
@@ -3462,31 +3488,51 @@
   }
   function useTemplate(){
     const n=Number($('setTemplate').value);
-    const next=setPresets.slice(0,n).map((kind,i)=>({kind,extra:setRows[i]?.kind===kind?setRows[i].extra:''}));
+    const next=($('setTemplate').value==='brand'?printSet:setPresets.slice(0,n)).map((kind,i)=>({kind,extra:setRows[i]?.kind===kind?setRows[i].extra:''}));
     if(setRows.some((r,i)=>r.extra&&!next[i]?.extra)){
       $('setTemplate').value='';return setHint('有已填写的单张要求，请手动增减图片以保留内容。',true);
     }
     setChosen=next[setRows.indexOf(setChosen)]||next[0];setRows=next;drawSet();
   }
-  $('setTemplate').onchange=useTemplate;
+  function suggestSet(){
+    if (!suggestTemplate) return;
+    const brief=$('setText').value;
+    const print=references.some(isLogo) || (singleArtwork(references) &&
+      /^\s*\d+[.、．]\s*[^\n]*(?:丝印|印标)/m.test(brief) && /^\s*\d+[.、．]\s*[^\n]*首图/m.test(brief));
+    const next=print?'brand':'3';
+    if (setRows.length && $('setTemplate').value===next) return;
+    $('setTemplate').value=next;
+    useTemplate();
+  }
+  $('setRows').addEventListener('input',()=>{suggestTemplate=false;});
+  $('setTemplate').onchange=()=>{suggestTemplate=false;useTemplate();};
   $('setAdd').onclick=()=>{
     if(setRows.length>=9)return;
-    setRows.push({kind:'自定义',extra:''});setChosen??=setRows[0];
-    $('setTemplate').value='';drawSet();$('setRows').lastChild.querySelector('input').focus();
+    suggestTemplate=false;
+    const insert=setRows.length-Number(setRows.at(-1)?.kind==='组合首图');
+    setRows.splice(insert,0,{kind:'自定义',extra:''});setChosen??=setRows[0];
+    $('setTemplate').value='';drawSet();$('setRows').children[insert].querySelector('input').focus();
   };
-  $('setText').oninput=setState;
-  $('setReturn').onchange=()=>{setChosen=setRows[Number($('setReturn').value)];};
+  $('setText').oninput=()=>{suggestSet();setState();};
+  $('setReturn').onchange=()=>{suggestTemplate=false;setChosen=setRows[Number($('setReturn').value)];};
   $('setClose').onclick=()=>setDialog.close();
   setDialog.oncancel=e=>{if(batchLocked)e.preventDefault();};
   $('quickSet').onclick=()=>{
     if(!photo||busy||batchLocked||setDialog.open)return;
+    $('setRefs').replaceChildren(...references.map(ref=>{
+      const img=document.createElement('img');img.src=ref.url;img.alt=ref.purpose||ref.name;img.title=img.alt;return img;
+    }));
+    $('setRefs').hidden=!references.length;
     if(setSource!==photo){
       setSource=photo;setRows=[];setChosen=undefined;
       $('setPhoto').src=photo.url;$('setName').textContent=photo.name;
-      $('setTemplate').value='3';$('setText').value=$('taskText').value;
-      useTemplate();
+      setInitialText=$('taskText').value;
+      suggestTemplate=true;
+      $('setText').value=setInitialText;
+    } else if($('setText').value===setInitialText){
+      $('setText').value=setInitialText=$('taskText').value;
     }
-    setDialog.showModal();setState();
+    suggestSet();setDialog.showModal();setState();
   };
   $('setSend').onclick=async()=>{
     if(batchLocked||$('setSend').disabled||photo!==setSource||!setChosen)return;
@@ -3535,11 +3581,16 @@
         await flushDraft();
         if ($('saveStatus').hasAttribute('data-error') || photo!==(plan?setSource:splitSource)) throw Error('原稿未保存，请返回画布确认。');
       }
+      const refs=plan?await stageReferences(references):[];
+      if(plan?.labels.includes('标志丝印') && singleArtwork(refs))refs[0].purpose='LOGO';
       for (const [i,p] of rows.entries()) {
         message('正在保存第 '+(i+1)+' 张…');
         const note=p.region || {tool:'rectangle',points:[[0,0],[1,1]],text:''};
         const args={id:ids[i],name:p.name,instruction:labels?p.instruction:instruction,
           annotations:JSON.stringify([{...note,batchIds:ids,...(plan?{setPlan:plan,text:p.goal}:{}),...(labels?{batchLabels:labels}:{})}])};
+        if(plan && refs.length && plan.labels[i]!=='组合首图'){
+          args.references=refs.filter(ref=>!isLogo(ref)||!plan.labels.includes('标志丝印')||plan.labels[i]==='标志丝印');
+        }
         if((labels||plan) && i>0)args.from={id:ids[0],asset:'source'};
         else if(p.from)args.from=p.from;
         else args.source=encoded(p.url);
@@ -3554,9 +3605,9 @@
 
       }
       const text=plan ? [
-        '请用 $product-image-annotation:product-image-workbench 执行一键套图。同一商品，分别生成 '+ids.length+' 张独立 PNG，禁止拼图。只把第 '+(target+1)+' 张回传画布，不要逐张打开画布。',
+        '请用 $product-image-annotation:product-image-workbench 执行一键套图。同一商品，分别生成 '+ids.length+' 张独立 PNG。仅“组合首图”允许合成本套成图。只把第 '+(target+1)+' 张回传画布，不要逐张打开画布。',
         ...ids.map((id,i)=>'第 '+(i+1)+' 张 · '+plan.labels[i]+' 标注单 '+id),
-        '按清单逐单 read_product_image_edit，看干净原图与近景，带 parts 复读，再按每单 imagePrompt 分别调用内置 ImageGen。核实每张后用 inspectionId 和 partResults 调用 finish_product_image_edit。已有终稿跳过，失败单单独标记 failed 后继续。最后列出所有终稿下载链接，仅展示指定的一张。'
+        '按清单逐单 read_product_image_edit。若返回 composeCover，等前面各张完成后直接用 id 调 finish_product_image_edit 合成首图，无需另生图。其余单看原图和近景，带 parts 复读，再用每单的 referenced_image_paths 和 imagePrompt 调内置 ImageGen。核实每张后用 inspectionId 和 partResults 调用 finish_product_image_edit。已有终稿跳过，失败单单独标记 failed 后继续。最后列出所有终稿下载链接，仅展示指定的一张。'
       ].join('\n') : ['请批量修改以下 '+ids.length+' 张商品图。共用要求：'+instruction,
         ...ids.map((id,i)=>'第 '+(i+1)+' 张'+(labels?'（只保留'+labels[i]+'单品）':'')+'标注单 '+id),
         '逐单调用 read_product_image_edit，分别用各单干净底图调用内置 ImageGen 各生成一张，勿拼图。检查商品结构、材质、文字和边缘后逐单调用 finish_product_image_edit，返回各自下载链接。已有终稿跳过，失败单调用 set_product_image_edit_status 标记 failed，继续其他单。'].join('\n');
@@ -3680,21 +3731,21 @@
         parts.append(row);
       }
     }
-    $('qualityTitle').textContent=prefix+' '+width+' × '+height+' · '+(q?.changed==null?'暂无完整质检':!q.visible?'改动较弱，请对比':
+    $('qualityTitle').textContent=prefix+' '+width+' × '+height+' · '+(q?.composed?'由本套终稿合成':q?.changed==null?'暂无完整质检':!q.visible?'改动较弱，请对比':
       pending ? pending+' 项需复核' : weak ? weak+' 处细节建议复核' : lock?.applied?'主体内部沿用原图':lock?'原件未合成，请比对':q.parts?.length?q.parts.length+' 项部件核对' : q.outside===null?'查看质检':q.outside===0?'选区外未变':'请复核选区外');
-    $('qualityDetails').textContent=(lock?(lock.applied?
+    $('qualityDetails').textContent=q?.composed?'白底排版，未单独生图。请检查商品比例、印标和留白。':(q?.imprint?(q.imprint.applied?'终稿已按印面轮廓还原徽章原稿，请放大复核。':'未识别到完整的同色圆形印面，保留生成图。'):'')+(lock?(lock.applied?
       (lock.trim?'改色带之外的商品内部沿用':lock.joint?'框外商品内部沿用':'主体内部沿用')+(lock.scaled?'等比例缩放后的':'')+'原图，'+(lock.trim?'改色带、':lock.joint?'修改区、':'')+'边缘与阴影沿用场景图。':
       lock.reason+'，保留模型回图。'):'')+(width!==record.width||height!==record.height?'原图 '+record.width+' × '+record.height+'，按成图尺寸对比。':'')+
       (q?.changed==null?'本单没有完整逐像素报告。':'变化 '+q.changed+' 像素。'+
       (q.outside===null?'':'选区外变化 '+q.outside+' 像素。')+(q.protectedPixels?'保护区变化 '+q.protectedChanges+' 像素。':''))+
       (recordImages.result&&!full?'画布为适屏预览。点「查看细节」读取原尺寸，下载保留完整 PNG。':'')+(weak?'原图有 '+weak+' 处边缘变弱，可能受位置或光线影响，请点「查看细节」核对。':'请复核文字、材质和颜色。')+
-      (q?.review?' 图像核对 · '+q.review:'');
+      (q?.review?(q.imprint?' 生成图核对 · ':' 图像核对 · ')+q.review:'');
   }
 
   function renderRecord() {
     const q=record.quality;
     $('quality').hidden=record.status!=='complete';
-    $('quality').toggleAttribute('data-warning',!q || !q.visible || q.parts?.some(p=>p.status!=='符合'||p.weaker) || q.landmarks?.some(p=>p.weaker));
+    $('quality').toggleAttribute('data-warning',!q || (!q.visible && !q.composed) || q.parts?.some(p=>p.status!=='符合'||p.weaker) || q.landmarks?.some(p=>p.weaker));
     qualityLabel();
     if (record.annotations[0]?.batchIds && $('batchBar').dataset.key!==record.id+record.status) {
       $('batchBar').dataset.key=record.id+record.status;

@@ -538,3 +538,80 @@ export async function applyLocalEdit(candidate, { original, alpha, crop, whole, 
   if (!changed) throw new Error('候选图在选区内没有可见变化，请调整说明后重试。');
   return sharp(result, { raw: { width, height, channels: 4 } }).png().toBuffer();
 }
+
+// When the model has already printed an upright, round mark, register its rim
+// to the original artwork. Keep the model's silhouette and surface lighting.
+// A missing rim, occlusion, different ink or unmatched interior leaves it alone.
+export async function restoreRoundPrint(image, artwork) {
+  const ref=await sharp(artwork,{limitInputPixels:40_000_000}).flatten({background:'#fff'}).toColourspace('srgb')
+    .resize(1536,1536,{fit:'inside',withoutEnlargement:true}).raw().toBuffer({resolveWithObject:true});
+  const bounds=(bitmap,inside)=>{
+    const {width:w,height:h,channels:c}=bitmap.info, data=bitmap.data;
+    let l=w,r=-1,t=h,b=-1;
+    for(let y=0,k=0;y<h;y++)for(let x=0;x<w;x++,k+=c) {
+      if(!inside(data[k],data[k+1],data[k+2])) continue;
+      if(x<l)l=x;if(x>r)r=x;if(y<t)t=y;if(y>b)b=y;
+    }
+    const rx=(r-l+1)/2,ry=(b-t+1)/2;
+    if(Math.min(rx,ry)<52 || rx/ry<.72 || rx/ry>1.25 || l<1 || t<1 || r>=w-1 || b>=h-1)return;
+    const x=(r+l)/2,y=(t+b)/2;
+    const at=(u,v)=>c*(Math.round(y+v*ry)*w+Math.round(x+u*rx));
+    return {l,r,t,b,x,y,rx,ry,at};
+  };
+  const src=bounds(ref,(r,g,b)=>Math.min(r,g,b)<180);
+  if(!src || Math.abs(src.rx/src.ry-1)>.035) return;
+  const offset=src.at(0,-.973),ink=ref.data.subarray(offset,offset+3);
+  if(Math.max(...ink)-Math.min(...ink)<85)return;
+  const rim=(r,g,b)=>Math.abs(ink[0]-r)<60 && Math.abs(ink[1]-g)<60 && Math.abs(ink[2]-b)<60;
+  const out=await decode(image).toColourspace('srgb').ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  const dst=bounds(out,rim);
+  if(!dst || dst.rx>src.rx || dst.ry>src.ry)return;
+  const points=240,radii=[],turn=2*Math.PI/points;
+  for(let n=0;n<points;n++) {
+    const x=Math.cos(n*turn),y=Math.sin(n*turn);
+    const j=src.at(x*.973,y*.973);
+    if(!rim(ref.data[j],ref.data[j+1],ref.data[j+2]))return;
+    let d=1.13;
+    for(;d>.86;d-=.0025){
+      if(Math.abs(d*x)>1 || Math.abs(d*y)>1)continue;
+      const k=dst.at(d*x,d*y);
+      if(rim(out.data[k],out.data[k+1],out.data[k+2]))break;
+    }
+    if(d<=.86)return;
+    radii.push(d);
+  }
+  const smooth=radii.map((v,i)=>(2*v+radii[(i+1)%points]+radii[(i+points-1)%points])/4);
+  const inside=(x,y)=>{
+    const u=(x-dst.x)/dst.rx,v=(y-dst.y)/dst.ry;
+    const pos=(Math.atan2(v,u)/turn+points)%points,i=Math.floor(pos);
+    const radius=smooth[i]+(smooth[(i+1)%points]-smooth[i])*(pos-i);
+    return [u/radius,v/radius];
+  };
+  let matches=0,total=0;
+  for(let y=dst.t;y<=dst.b;y+=4)for(let x=dst.l;x<=dst.r;x+=4) {
+    const [u,v]=inside(x,y);
+    if(u*u+v*v>.81)continue;
+    const a=src.at(u,v),b=4*(y*out.info.width+x);
+    if([0,1,2].every(c=>Math.abs(ref.data[a+c]-out.data[b+c])<65))matches++;
+    total++;
+  }
+  if(!total || matches/total<.65)return;
+  // Downsample the supplied artwork before subpixel warping to avoid
+  // aliasing type and fine strokes. Leave the outer antialiased edge intact.
+  const size=Math.ceil(2.4*Math.max(dst.rx,dst.ry));
+  const raster=await sharp(ref.data,{raw:ref.info}).extract({left:src.l,top:src.t,width:src.rx*2,height:src.ry*2})
+    .resize(size,size,{fit:'fill'}).raw().toBuffer();
+  for(let y=dst.t;y<=dst.b;y++)for(let x=dst.l;x<=dst.r;x++){
+    const [u,v]=inside(x,y),d=Math.hypot(u,v);
+    if(d>=.995)continue;
+    const sx=(u+1)*(size-1)/2,sy=(v+1)*(size-1)/2,ix=Math.floor(sx),iy=Math.floor(sy);
+    const fx=sx-ix,fy=sy-iy,k=4*(y*out.info.width+x),mix=Math.min(1,(.995-d)*55);
+    for(let c=0;c<3;c++){
+      const p=(iy*size+ix)*3+c,q=p+size*3;
+      const value=(raster[p]*(1-fx)+raster[p+3]*fx)*(1-fy)+(raster[q]*(1-fx)+raster[q+3]*fx)*fy;
+      const light=Math.max(.88,Math.min(1.03,(out.data[k+c]+35)/(value+35)));
+      out.data[k+c]=Math.min(255,Math.round(value*(.77+.23*light)*mix+out.data[k+c]*(1-mix)));
+    }
+  }
+  return sharp(out.data,{raw:out.info}).png().toBuffer();
+}

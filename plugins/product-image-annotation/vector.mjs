@@ -2,7 +2,7 @@ import sharp from 'sharp';
 import { createHash } from 'node:crypto';
 
 const limit = 4_000_000;
-const complex = '颜色或轮廓过于复杂。请使用平面 LOGO 原图，避免照片、渐变和压缩噪点。';
+const complex = '色层过多或轮廓过于复杂，无法可靠转成路径。请优先选择未压缩的平面标志原稿。';
 const hex = c => '#' + c.map(v => v.toString(16).padStart(2,'0')).join('').toUpperCase();
 const distance = (a,b) => (a[0]-b[0])**2 + (a[1]-b[1])**2 + (a[2]-b[2])**2;
 
@@ -497,27 +497,159 @@ function traceLayers(pixels,width,height,colors,{first,second,amount},transparen
   return layers;
 }
 
+// Sample interiors, not the hundreds of intermediate colours along JPEG edges.
+// Connected colour bins group a smooth ramp without merging separate flat inks.
+function families(data,w,h) {
+  const bins=new Map(), size=w*h;
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+    const i=4*(y*w+x);
+    if(data[i+3]!==255)continue;
+    let flat=true;
+    for(const d of [-4,4,-4*w,4*w]){
+      if(Math.abs(data[i]-data[i+d])>6 || Math.abs(data[i+1]-data[i+d+1])>6 || Math.abs(data[i+2]-data[i+d+2])>6){flat=false;break;}
+    }
+    if(!flat)continue;
+    const key=(data[i]>>3)*1024+(data[i+1]>>3)*32+(data[i+2]>>3);
+    const b=bins.get(key)??{n:0,sum:[0,0,0],key};
+    b.n++;
+    for(let c=0;c<3;c++) b.sum[c]+=data[i+c];
+    bins.set(key,b);
+  }
+  const groups=[];
+  for(const [key,b] of bins)if(b.n<Math.max(5,size*.000045))bins.delete(key);
+  if(bins.size>256)throw Error(complex);
+  for(const [key,first] of bins) {
+    const queue=[first], sum=[0,0,0];let n=0;
+    bins.delete(key);
+    for(const bin of queue) {
+      n+=bin.n;
+      for(let c=0;c<3;c++)sum[c]+=bin.sum[c];
+      for(const [k,b] of bins)if(Math.abs((k>>10)-(bin.key>>10))<=1 && Math.abs((k>>5&31)-(bin.key>>5&31))<=1 && Math.abs((k&31)-(bin.key&31))<=1){
+        queue.push(b);bins.delete(k);
+      }
+    }
+    const rgb=sum.map(v=>Math.round(v/n));
+    groups.push({n,rgb,queue});
+  }
+  return groups.sort((a,b)=>b.n-a.n);
+}
+
+// Fit only continuous fields with a low reconstruction error. A photograph or
+// an ambiguous cluster must not silently turn into a few flat colour bands.
+function shade(samples,w,h) {
+  const means=[0,1,2].map(c=>samples.reduce((s,p)=>s+p[2+c],0)/samples.length);
+  const variance=means.map((m,c)=>samples.reduce((s,p)=>s+(p[2+c]-m)**2,0)/samples.length);
+  const channel=variance.indexOf(Math.max(...variance));
+  if(variance[channel]<25) return;
+  if(samples.length<64) throw Error(complex);
+  let best={score:0,x:w/2,y:h/2};
+  for(const step of [.125,.025,.005]){
+    const cx=best.x,cy=best.y;
+    for(let i=-5;i<=5;i++)for(let j=-5;j<=5;j++){
+      const x=cx+i*step*w, y=cy+j*step*h;
+      let a=0,b=0,c=0;
+      for(let t=0;t<samples.length;t++){
+        const p=samples[t],r=Math.sqrt((p[0]-x)**2+(p[1]-y)**2);
+        a+=r;b+=r*r;c+=r*(p[channel+2]-means[channel]);
+      }
+      const score=c*c/(b-a*a/samples.length);
+      if(score>best.score) best={score,x,y};
+    }
+  }
+  const {x,y}=best;
+  let sum=0,sum2=0,near=Infinity,far=0;
+  const cov=[0,0,0];
+  for(let t=0;t<samples.length;t++){
+    const p=samples[t],r=Math.hypot(p[0]-x,p[1]-y);
+    sum+=r;sum2+=r*r;near=Math.min(near,r);far=Math.max(far,r);
+    for(let c=0;c<3;c++) cov[c]+=(p[c+2]-means[c])*r;
+  }
+  const rate=cov.map(v=>v/(sum2-sum*sum/samples.length));
+  if(variance.some((v,c)=>v-rate[c]*cov[c]/samples.length>16)) throw Error(complex);
+  const at=r=>means.map((m,c)=>Math.max(0,Math.min(255,Math.round(m+rate[c]*(r-sum/samples.length)))));
+  return {x:round(x),y:round(y),near:round(near),far:round(far),inner:at(near),outer:at(far)};
+}
+
+function traceBadge(pixels,w,h){
+  const groups=families(pixels,w,h);
+  const n=w*h;
+  // On small logos the two-pixel fringe takes up more of the image.
+  const coverage=.72-Math.min(.09,40/Math.min(w,h));
+  if(groups.length<2 || groups.length>12 || groups.reduce((s,g)=>s+g.n,0)<n*coverage)throw Error(complex);
+  const owners=new Map();
+  for(const g of groups){
+    g.sample=[];
+    for(const b of g.queue)owners.set(b.key,g);
+  }
+  for(let i=0;i<n;i+=Math.max(1,Math.floor(n/80000))){
+    const p=i*4,key=(pixels[p]>>3)*1024+(pixels[p+1]>>3)*32+(pixels[p+2]>>3);
+    const group=owners.get(key);
+    if(!group || i%w<2 || i%w>=w-2 || i<2*w || i>=n-2*w)continue;
+    // Ignore chroma ringing from a different ink when fitting the ramp.
+    if([-8,8,-8*w,8*w].some(d=>[0,1,2].some(c=>Math.abs(pixels[p+c]-pixels[p+d+c])>6)))continue;
+    group.sample.push([i%w+.5,Math.floor(i/w)+.5,pixels[p],pixels[p+1],pixels[p+2]]);
+  }
+  const colors=groups.map(g=>g.rgb),gradients=[];
+  for(const g of groups) {
+    if(g.sample.length<4)continue;
+    const ramp=shade(g.sample,w,h);
+    if(ramp)gradients.push({index:groups.indexOf(g),ramp});
+  }
+  const adjusted=Buffer.from(pixels);
+  for(let i=0;i<n;i++){
+    const p=i*4;
+    if(pixels[p+3]!==255)throw Error(complex);
+    const owner=owners.get((pixels[p]>>3)*1024+(pixels[p+1]>>3)*32+(pixels[p+2]>>3));
+    if(owner)for(let c=0;c<3;c++)adjusted[p+c]=owner.rgb[c];
+  }
+  const parts=separate(adjusted,colors);
+  const layers=traceLayers(adjusted,w,h,colors,parts,false,true);
+  if(layers.length!==colors.length)throw Error(complex);
+  for(const {index,ramp} of gradients)layers[index].gradient=ramp;
+  return layers;
+}
+
 function renderSvg(width,height,layers) {
-  const paths=layers.map(({ink,commands})=>'<path fill="'+ink+'" fill-rule="evenodd" d="'+commands.map(([op,...xy])=>op+xy.join(' ')).join('')+'"/>');
+  const gradients=[];
+  const paths=layers.map(({ink,commands,gradient:g},i)=>{
+    if(g){
+      gradients.push('<radialGradient id="r'+i+'" gradientUnits="userSpaceOnUse" cx="'+g.x+'" cy="'+g.y+'" r="'+g.far+'">'+
+        '<stop offset="'+(g.near/g.far).toFixed(6)+'" stop-color="'+hex(g.inner)+'"/><stop offset="1" stop-color="'+hex(g.outer)+'"/></radialGradient>');
+      ink='url(#r'+i+')';
+    }
+    return '<path fill="'+ink+'" fill-rule="evenodd" d="'+commands.map(([op,...xy])=>op+xy.join(' ')).join('')+'"/>';
+  });
+  if(gradients.length)paths.unshift('<defs>'+gradients.join('')+'</defs>');
   return '<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+'" viewBox="0 0 '+width+' '+height+'">'+paths.join('')+'</svg>';
 }
 
 function printFile(width,height,layers,pdf) {
   const ops=pdf?{M:'m',L:'l',C:'c',Z:'h'}:{M:'moveto',L:'lineto',C:'curveto',Z:'closepath'};
-  const lines=[];
-  for(const {ink,commands} of layers) {
+  const lines=[],shades=[];
+  for(const {ink,commands,gradient:g} of layers) {
+    if(g)lines.push(pdf?'q':'gsave');
     const rgb=ink.slice(1).match(/../g).map(v=>(parseInt(v,16)/255).toFixed(7));
     lines.push(rgb.join(' ')+(pdf?' rg':' setrgbcolor'));
     for(const [op,...args] of commands) {
       const coords=args.map((v,i)=>i%2?round(height-v):v);
       lines.push([...coords,ops[op]].join(' '));
     }
-    lines.push(pdf?'f*':'eofill');
+    if(g) {
+      const stop=rgb=>rgb.map(v=>(v/255).toFixed(7)).join(' ');
+      const center=g.x+' '+round(height-g.y);
+      const shading='<< /ShadingType 3 /ColorSpace /DeviceRGB /Coords ['+center+' '+g.near+' '+center+' '+g.far+'] '+
+        '/Function << /FunctionType 2 /Domain [0 1] /C0 ['+stop(g.inner)+'] /C1 ['+stop(g.outer)+'] /N 1 >> /Extend [true true] >>';
+      if(pdf) {
+        const name='/G'+shades.length;
+        shades.push(name+' '+shading);
+        lines.push('W* n '+name+' sh Q');
+      } else lines.push('eoclip newpath '+shading+' shfill grestore');
+    } else lines.push(pdf?'f*':'eofill');
   }
   const program=lines.join('\n')+'\n';
   if(!pdf)return '%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 '+width+' '+height+'\n%%EndComments\nsave\n'+program+'restore\nshowpage\n%%EOF\n';
   const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+width+' '+height+'] /Resources << >> /Contents 4 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+width+' '+height+'] /Resources << '+(shades.length?'/Shading << '+shades.join(' ')+' >>':'')+' >> /Contents 4 0 R >>',
     '<< /Length '+program.length+' >>\nstream\n'+program+'endstream'];
   let file='%PDF-1.4\n';
   const offsets=['0000000000 65535 f '];
@@ -634,17 +766,48 @@ function suggestInks(original, background) {
   });
 }
 
-export async function vectorize(source, inks, format) {
-  const input=sharp(source,{limitInputPixels:limit});
-  const meta=await input.metadata().catch(()=>{throw Error('无法读取图片，请选 400 万像素以内的平面 LOGO。');});
+// Saving a preview should not decode and trace a large source again.
+// Only the last approved geometry is kept; the digest is still checked at export.
+let recent;
+async function geometry(source) {
+  const input=sharp(source,{limitInputPixels:100_000_000});
+  const meta=await input.metadata().catch(()=>{throw Error('无法读取图片，请选择 1 亿像素以内的单张 LOGO。');});
   if(!['png','jpeg','webp'].includes(meta.format) || meta.pages>1) throw Error('请选择单张 PNG、JPEG 或 WebP。');
-  const {data,info:{width,height}}=await input.autoOrient().toColourspace('srgb').ensureAlpha().raw().toBuffer({resolveWithObject:true});
-  const paletteInfo=palette(data,width,meta.format!=='png');
-  const layers=trace(data,width,height,paletteInfo);
+  const dimensions=meta.autoOrient??meta;
+  const scale=Math.min(1,Math.sqrt(limit/(dimensions.width*dimensions.height)),16383/Math.max(dimensions.width,dimensions.height));
+  input.autoOrient();
+  if(scale<1) input.resize(Math.max(1,Math.floor(dimensions.width*scale)),Math.max(1,Math.floor(dimensions.height*scale)),{fit:'fill'});
+  const {data,info:{width,height}}=await input.toColourspace('srgb').ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  let layers,lossy=meta.format!=='png',adaptive=false;
+  const firstPass=scale<1 && lossy;
+  if(firstPass) {
+    try {layers=traceBadge(data,width,height);adaptive=true;}
+    catch(error) {if(error.message!==complex)throw error;}
+  }
+  if(!layers)try {
+    const info=palette(data,width,lossy);
+    lossy=info.lossy;
+    layers=trace(data,width,height,info);
+  } catch(error) {
+    if(firstPass || error.message!==complex)throw error;
+    layers=traceBadge(data,width,height);
+    adaptive=true;
+  }
+  return {data,width,height,layers,lossy,adaptive,scale};
+}
+
+export async function vectorize(source, inks, format) {
+  const key=createHash('sha256').update(source).digest('hex');
+  const saved=recent?.key===key?recent:await geometry(source);
+  const {data,width,height,lossy,adaptive,scale}=saved;
+  const layers=saved.layers.map(l=>({...l}));
   const original=layers.map(l=>l.ink);
   if(inks) {
     if(!Array.isArray(inks) || inks.length!==layers.length || inks.some(v=>typeof v!=='string'||!/^#[0-9a-f]{6}$/i.test(v))) throw Error('请核对颜色数量和色值。');
-    layers.forEach((l,i)=>l.ink=inks[i].toUpperCase());
+    layers.forEach((l,i)=>{
+      l.ink=inks[i].toUpperCase();
+      if(l.ink!==original[i])delete l.gradient;
+    });
   }
   const svg=renderSvg(width,height,layers);
   const digest=createHash('sha256').update(svg).digest('hex');
@@ -654,7 +817,7 @@ export async function vectorize(source, inks, format) {
   }
   const output=await sharp(Buffer.from(svg),{limitInputPixels:limit}).ensureAlpha().raw().toBuffer();
   const delta=Buffer.alloc(data.length), pixels=width*height;
-  let changed=0,err=0,transparent=false;
+  let changed=0,interiorErrors=0,err=0,transparent=false;
   for(let i=0;i<data.length;i+=4) {
     if(data[i+3]<250)transparent=true;
     let d=Math.abs(data[i+3]-output[i+3]);
@@ -663,6 +826,10 @@ export async function vectorize(source, inks, format) {
     delta[i]=delta[i+1]=delta[i+2]=245;
     if(d>24) {
       changed++;
+      // Count every difference in the preview. A JPEG edge should not mask
+      // a poor fit on solid ink, or reject an otherwise sound small badge.
+      if(adaptive && !inks && ![-4,4,-4*width,4*width].some(offset=>
+        [0,1,2].some(c=>Math.abs(data[i+c]-data[i+offset+c])>24)))interiorErrors++;
       delta[i]=201;delta[i+1]=44;delta[i+2]=56;
     }
     delta[i+3]=255;
@@ -670,6 +837,9 @@ export async function vectorize(source, inks, format) {
   const background=transparent?null:original[0].slice(1).match(/../g).map(s=>parseInt(s,16));
   const review=inspectRender(data,output,delta,width,height,background);
   const diff=await sharp(delta,{raw:{width,height,channels:4}}).png().toBuffer();
-  return {svg,digest,width,height,review,original,inkGroups:suggestInks(original,background),inks:layers.map(l=>l.ink),changed,pixels,
-    mean:round(err/pixels),lossy:paletteInfo.lossy,diff:diff.toString('base64')};
+  if(adaptive && !inks && (err/pixels>7 || changed>pixels*(lossy ? .10 : .07) || interiorErrors>pixels*.02)) throw Error('此图拟合后偏差过大，请提供更清晰的图稿或直接用原图作参考。');
+  recent={...saved,key};
+  return {svg,digest,width,height,review,original,adaptive,scaled:scale<1,
+    gradients:layers.flatMap((l,i)=>l.gradient?[i]:[]),inkGroups:suggestInks(original,background),inks:layers.map(l=>l.ink),changed,pixels,
+    mean:round(err/pixels),lossy,diff:diff.toString('base64')};
 }
