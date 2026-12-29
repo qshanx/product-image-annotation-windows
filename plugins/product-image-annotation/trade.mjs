@@ -54,11 +54,19 @@ export function parseOffer(doc,offer){
     if(url.length>1500||url.includes('/../'))continue;
     if(!/^https:\/\/[a-z0-9-]+\.alicdn\.com\/img\/[\w./@%+!-]+\.(?:jpe?g|png|webp)$/i.test(url))continue;
     const name=String(v.name||'').split(';')[0].trim().slice(0,95);
-    const size=/毫米|mm\b|英寸|inch|英尺|米(?!色)/i.test(name.replace(/厘米/g,''))?null:name.match(/(\d+(?:\.\d+)?)\s*[*xX×]\s*(\d+(?:\.\d+)?)(?:\s*[*xX×]\s*(\d+(?:\.\d+)?))?/);
-    const color=name.split(/[【（(［\[]/)[0].replace(/款$/,'').trim()||name;
-    const spec=name.slice(name.split(/[【（(［\[]/)[0].length).replace(/[【】]/g,' ').replace(/\*/g,' × ').trim()||'按商品图选款';
-    if(!groups.has(spec))groups.set(spec,{spec,dims:size?size.slice(1).map(n=>Number(n)||null):[],items:[]});
-    const g=groups.get(spec);
+    // Keep unbracketed dimensions out of the colour, and never mix unlike units.
+    const size=name.match(/(\d+(?:\.\d+)?)\s*[*xX×]\s*(\d+(?:\.\d+)?)(?:\s*[*xX×]\s*(\d+(?:\.\d+)?))?\s*(厘米|毫米|英寸|英尺|公分|inch(?:es)?|cm|mm|in\b|["″]|米(?!色)|m\b)?/i);
+    const sizes=size?size.slice(1,4).map(x=>Number(x)||null):[];
+    const unit=(size?.[4]||'').toLowerCase().replace(/^(厘米|公分)$/,'cm');
+    const dims=/^(cm)?$/.test(unit)?sizes:[];
+    const prefix=name.split(/[【（(［\[]/)[0];
+    const color=prefix.replace(size?.[0]||'','').trim().replace(/款$/,'').trim()||name;
+    const variant=name.slice(prefix.length).replace(/[【】]/g,' ').replace(/\*/g,' × ').trim();
+    const measure=sizes.filter(Boolean).join(' × ')+(unit?' '+unit:'');
+    const spec=(size&&size.index<prefix.length?[measure,variant].filter(Boolean).join(' · '):variant)||'按商品图选款';
+    const key=JSON.stringify([spec,sizes,unit]);
+    if(!groups.has(key))groups.set(key,{spec,dims,items:[]});
+    const g=groups.get(key);
     if(!g.items.some(x=>x.name===name&&x.url===url))g.items.push({name,color,url});
   }
   need(groups.size,'没有带独立原图的商品规格，无法自动套图。');
@@ -164,13 +172,17 @@ async function silhouette(png){
   const mid=body[Math.floor(body.length*.5)];
   return {x:mid.a,y:top,w:mid.b-mid.a+1,h:bottom-top+1,width:w,height:h};
 }
-export async function normalizeWhite(data,job,api){
-  const note=job.annotations[0];
-  if(!note.setPlan?.trade||!note.batchIds?.includes(job.id))return data;
-  const root=await api.loadJob(note.batchIds[0],job.saved.thread);
+export async function tradeStage(job,loadJob){
+  const {batchIds:ids,setPlan}=job.annotations[0];
+  const root=await loadJob(ids[0],job.saved.thread);
   const plan=await readTrade(root);
-  if(plan.ids.indexOf(job.id)<0||plan.ids.indexOf(job.id)>=plan.n)return data;
-  if(!plan.flat)return data;
+  const index=plan.ids.indexOf(job.id);
+  need(index>=0 && plan.thread===job.saved.thread && JSON.stringify(plan.ids)===JSON.stringify(ids) &&
+    JSON.stringify(plan.labels)===JSON.stringify(setPlan.labels) && plan.ids.length===plan.n+4,'请检查本套外贸商品的原单。');
+  return {index,plan};
+}
+export async function normalizeWhite(data,{index,plan}){
+  if(index>=plan.n||!plan.flat)return data;
   const b=await silhouette(data);
   const ratio=plan.dims[0]/plan.dims[1]/(b.w/b.h);
   need(Math.abs(1-ratio)<.105,'袋身比例偏差超过 10%，请按原始规格重出白底图。');
@@ -245,7 +257,7 @@ export async function composeTrade(id,thread,api){
     if(j.result)continue;
     const temp=path.join(j.dir,randomUUID()+'.png');
     await writeFile(temp,result,{mode:0o600,flag:'wx'});
-    try{await api.finish({id:j.id,candidatePath:temp,detailReview:['以矢量轮廓单色丝印，复核墨色和位置','根据确认的厘米数换算英寸','取本套已完成的成品排版'][i]},thread)}
+    try{await api.finish({id:j.id,candidatePath:temp,detailReview:['以矢量轮廓单色丝印，复核墨色和位置','根据确认的厘米数换算英寸','取本套已完成的成品排版'][i]},thread,true)}
     finally{await rm(temp,{force:true})}
   }
   return {ids:t.ids,labels:t.labels,files,returnIndex:root.annotations[0].setPlan.returnIndex,inches:t.dims.map(inches)};

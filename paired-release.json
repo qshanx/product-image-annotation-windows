@@ -3,7 +3,7 @@
   "files": {
     "annotation.js": "f76109b53419b1b3d32054daf717f38c4ce9840e4444f4268c500127fc875eb1",
     "auto-update.mjs": "3a633b766e6cefca94bf1923d95b24e99ff9ceec4204105cff34c31b1dc6f4b1",
-    "backend.mjs": "fc5f1e75afaee4677fba6a3a6e85b32adaacdfb8eda4070463613153868963ab",
+    "backend.mjs": "523da8bdff2081fefd1f4f9cd3b1a854892fddb521115cedf15a6811aa2f06d5",
     "design-libs/NOTICES.txt": "3b85a6d76f0ee959e395ddbd90a7054662499f0dac17223cb41e2ad105121cb8",
     "design-libs/pdfium.cjs": "50d76dcf9105cbb8bd99a2d1c38d0c10db02d017cb4779a24b325c8cf99ef230",
     "design-libs/pdfium.wasm": "beeaf5bbff216d555fecec7cd486072838c4632a2272d31b52ef1fd05008fe7c",
@@ -19,7 +19,7 @@
     "skills/product-image-workbench/SKILL.md": "4e4dfcd1c5f4d186623a961980edadfeba1c3ba996eedd4a3ded6cff717dbc2e",
     "skills/product-logo-replace/SKILL.md": "a198b9f2fbac726ab429071a999f92016ed3b8d30bbdc6db99e7c6ee8ff66505",
     "skills/product-logo-replace/references/replace-logo.md": "133546876201e657988d0fda1c74511453fc5d363a0da8e8e9d8b5358141ffc5",
-    "trade.mjs": "f33668de9544ee72ca33ddd0966398314831b750612dcbe13a483ac63f88b2b2",
+    "trade.mjs": "13edfb2aadc803a6a58c649bf5e126ccd76eb86179a5d427393254f40c686d11",
     "vector.mjs": "2d84f3d6fd55bae4932187bbb90775bbd8883c77d64341158b6eb4f3e116ae17",
     "画布预览.html": "f3845f61294c4892f0756e5d3900595eac8f87526e1220edafe1531911c4bf37"
   }

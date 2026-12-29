@@ -1,4 +1,4 @@
-import {tradeRequest,normalizeWhite,composeTrade} from './trade.mjs';
+import {tradeRequest,tradeStage,normalizeWhite,composeTrade} from './trade.mjs';
 import { inspectionSchema, inspectParts, inspectionSheet, partChecks, protectScene } from './product-detail.mjs';
 import { checkForUpdate, updateStatus, installedCanvas } from './auto-update.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1035,7 +1035,7 @@ async function describe({id, parts, keepProduct}, thread) {
   return reply;
 }
 
-async function finish({ id, candidatePath, detailReview, inspectionId, partResults }, thread) {
+async function finish({ id, candidatePath, detailReview, inspectionId, partResults }, thread, localComposition=false) {
   const job = await loadJob(id, thread);
   const output = path.join(job.dir, outputName);
   const done = async () => {
@@ -1085,11 +1085,19 @@ async function finish({ id, candidatePath, detailReview, inspectionId, partResul
   }
   if (job.saved?.isolateColor) edit.isolateColor = true;
   if (splitOrder(job)) edit.squareOutput=true;
+  const trade=suite(job)&&job.annotations[0].setPlan.trade===true ? await tradeStage(job,loadJob) : null;
+  if(trade){
+    // Only the internal compositor can finish the final three jobs. A verified
+    // product set can be reframed as a square even if its SKU photo is not.
+    const {index,plan}=trade;
+    if((index>plan.n)!==localComposition)throw Error('请用本套首单合成丝印、尺寸和展示首图。');
+    const meta=await raster(edited).metadata();
+    if(meta.width===meta.height)edit.squareOutput=true;
+  }
   const plan=await optional(readJson(path.join(job.dir,'inspection.json')));
   const parts=partChecks(plan,inspectionId,partResults);
   let rendered=await applyLocalEdit(edited,edit,base);
-  const trade=job.annotations[0]?.setPlan?.trade;
-  if(trade)rendered=await normalizeWhite(rendered,job,{loadJob});
+  if(trade)rendered=await normalizeWhite(rendered,trade);
   let imprint;
   if (originalImprint(job)) {
     const restored=await restoreRoundPrint(rendered,path.join(job.dir,refFile(0)));
