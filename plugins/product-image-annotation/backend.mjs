@@ -11,7 +11,7 @@ import { prompts } from './prompts.mjs';
 import { vectorize } from './vector.mjs';
 import { designReference } from './design-reference.mjs';
 import { exportSet, exportFinal, exportVector, openVector } from './export.mjs';
-import { detailPoints, assessResult, applyLocalEdit, isWholeImage, maxEditPixels, prepareLocalEdit, readAnnotations, saveEditInputs } from './local-edit.mjs';
+import { detailPoints, assessResult, applyLocalEdit, restoreRoundPrint, isWholeImage, maxEditPixels, prepareLocalEdit, readAnnotations, saveEditInputs } from './local-edit.mjs';
 
 const resourceUri = 'ui://product-image-annotation/canvas.html';
 const uiType = 'text/html;profile=mcp-app';
@@ -204,10 +204,10 @@ const tools = [
   },
   {
     name: 'finish_product_image_edit',
-    description: '保存 Codex ImageGen 终稿并同步给原画布。局修按选区回贴，场景与批注联合单保留完整成图，仅恢复明确的保护框。',
+    description: '保存 Codex ImageGen 终稿并同步给原画布。仅 composeCover 单直接传 id 合成，其他单须传 candidatePath。局修按选区回贴，场景与批注联合单保留完整成图，仅恢复明确的保护框。',
     inputSchema: input({ id: string, candidatePath: string, inspectionId:string,
       partResults:{type:'array',maxItems:6,items:choice('符合','异常','看不清'),description:'按本单部件清单顺序逐一对照候选图。未核对请省略，不得推测。'},
-      detailReview: { type:'string', maxLength:240, description:'按实图写下品类、场景及核对过的可见配件、文字和纹理，有不确定处明确写出。' } }, ['id', 'candidatePath']),
+      detailReview: { type:'string', maxLength:240, description:'按实图写下品类、场景及核对过的可见配件、文字和纹理，有不确定处明确写出。' } }, ['id']),
   },
 ];
 
@@ -835,18 +835,85 @@ function suite(job) {
     ids.includes(job.id) && new Set(ids).size===ids.length && ids.every(id=>typeof id==='string'&&jobPattern.test(id)) &&
     Array.isArray(plan?.labels) && plan.labels.length===ids.length &&
     plan.labels.every(label=>typeof label==='string' && /^[一-龥]{2,8}$/.test(label)) &&
+    (!plan.labels.includes('组合首图') || (plan.labels.indexOf('组合首图')===ids.length-1 &&
+      ['白底主图','使用场景'].every(label=>plan.labels.includes(label)))) &&
     Number.isInteger(plan.returnIndex) && plan.returnIndex>=0 && plan.returnIndex<ids.length;
 }
 
-async function saveSuite(job,thread) {
-  if (!suite(job)) throw Error('请从套图记录下载。');
+function suiteKind(job) {
+  if (!suite(job)) return;
+  const {batchIds,setPlan}=job.annotations[0];
+  return setPlan.labels[batchIds.indexOf(job.id)];
+}
+
+// Restore only a confirmed, original-colour round imprint. Leave requests for
+// recolouring or special treatments to the model and the normal detail review.
+function originalImprint(job) {
+  if (suiteKind(job)!=='标志丝印' || job.references.length!==1 || job.references[0].purpose!=='LOGO' ||
+      !/-矢量\.svg$/i.test(job.references[0].name)) return false;
+  const extra=job.annotations[0].text.split('本张要求优先：')[1]?.trim();
+  const changes=/换色|改色|改为|改成|换成|单色|黑白|反色|镭雕|浮雕|烫金|压印|刺绣|渐变|透明|旋转|翻转|镜像/;
+  if (extra) return /^(?:请)?(?:使用|保持|保留|按|用)?原色/.test(extra) && !changes.test(extra);
+  const brief=job.saved?.instruction?.trim();
+  if (!brief) return true;
+  // A blank colour and process entry leaves the template's original-ink default in force.
+  return /^\s*LOGO\s*颜色\s*[：:]\s*\[\s*(?:原色)?\s*\]\s*$/im.test(brief) &&
+    /^\s*LOGO\s*工艺\s*[：:]\s*\[\s*(?:丝印)?\s*\]\s*$/im.test(brief) &&
+    !changes.test(brief);
+}
+
+async function suiteMembers(job,thread,cover=false) {
+  if (!thread || !suite(job) || job.saved.thread!==thread) throw Error('请从当前对话的套图记录打开。');
   const {batchIds:ids,setPlan:plan}=job.annotations[0];
-  const members=await Promise.all(ids.map(id=>loadJob(id,thread)));
+  const members=await Promise.all((cover?ids.slice(0,-1):ids).map(id=>loadJob(id,thread)));
   if (!members.every(m=>m.saved?.thread===thread && suite(m) && m.result &&
       JSON.stringify(m.annotations[0].batchIds)===JSON.stringify(ids) &&
       JSON.stringify(m.annotations[0].setPlan)===JSON.stringify(plan)))
     throw Error('本套文件尚未齐全，请查看各张状态。');
-  return exportSet(members,plan.labels);
+  return members;
+}
+
+async function saveSuite(job,thread) {
+  return exportSet(await suiteMembers(job,thread),job.annotations[0].setPlan.labels);
+}
+
+// Use only the completed files from this set. Never ask a model to redraw
+// the supplied mark, retype a label or invent another colour for the cover.
+async function composeCover(job,thread) {
+  const members=await suiteMembers(job,thread,true);
+  const pick=kind=>members.filter(m=>suiteKind(m)===kind);
+  const main=pick('白底主图'),scene=pick('使用场景')[0],printed=pick('标志丝印')[0];
+  const overlays=[];
+  async function place(m,x,y,w,h,trim) {
+    const src=sharp(path.join(m.dir,outputName),{limitInputPixels:maxEditPixels});
+    if(trim)src.trim({background:'#fff',threshold:12});
+    const {data,info}=await src.resize(w,h,{fit:'inside'}).png().toBuffer({resolveWithObject:true});
+    overlays.push({input:data,left:x+Math.floor((w-info.width)/2),top:y+Math.floor((h-info.height)/2)});
+  }
+  const hero=printed||main[0];
+  const variants=main.filter(m=>m!==hero);
+  await place(hero,32,42,468,916,true);
+  await place(scene,514,46,454,variants.length?454:908,false);
+  if(variants.length) {
+    const cols=Math.min(variants.length,3),rows=Math.ceil(variants.length/cols);
+    const w=Math.floor(460/cols),h=Math.floor(410/rows);
+    for(const [i,m] of variants.entries())await place(m,510+i%cols*w,543+Math.floor(i/cols)*h,w-12,h-10,true);
+  }
+  return sharp({create:{width:1000,height:1000,channels:3,background:'#fff'}}).composite(overlays).png().toBuffer();
+}
+
+// A numbered shot list describes the entire order. Isolate this shot while
+// keeping the unmodified brief in the draft and each saved job.
+function shotBrief(text,kind) {
+  if(!text || !kind)return text;
+  const sections=[...text.matchAll(/^\s*\d+[.、．]\s*([^\n]+)\n/gm)];
+  const title={'白底主图':/单品图|白底主图/,'使用场景':/场景图/,'标志丝印':/丝印|印标/,'尺寸示意':/尺寸/,'组合首图':/展示首图|组合首图/};
+  if(!title[kind] || sections.length<3 || !sections.some(m=>title['组合首图'].test(m[1])))return text;
+  const i=sections.findIndex(m=>title[kind].test(m[1]));
+  if(i<0)return text;
+  const header=text.slice(0,sections[0].index).trim().replace(/[^。\n]*以下文件[：:]$/,'').trim();
+  const closing=text.slice(sections.at(-1).index).match(/\n\s*\n((?:每个文件|所有文件|所有图片|每张图片|逐张检查)[\s\S]+)$/)?.[1];
+  return [header,text.slice(sections[i].index,sections[i+1]?.index).trim(),closing].filter(Boolean).join('\n');
 }
 
 function splitOrder(job) {
@@ -881,7 +948,11 @@ async function describe({id, parts, keepProduct}, thread) {
     }
   }
   if (job.result) files[outputName] = path.join(job.dir, outputName);
-  const instruction = job.saved?.instruction;
+  const kind=suiteKind(job);
+  if(!job.result && kind==='组合首图'){
+    return success('本单是 1000 × 1000 组合首图。先完成本套前面的各张，再用当前 id 直接调用 finish_product_image_edit，无需候选图。',{id,composeCover:true,dependsOn:job.annotations[0].batchIds.slice(0,-1)});
+  }
+  const instruction = shotBrief(job.saved?.instruction,kind);
   const notes = [
     ...(instruction ? [(joint ? '场景要求：' : whole ? '整图要求：' : '共用要求：') + instruction] : []),
     ...job.annotations.map((item, index) => {
@@ -906,7 +977,8 @@ async function describe({id, parts, keepProduct}, thread) {
   const detailHint = spots.map(p =>
     Math.round(p.u*100)+'% × '+Math.round(p.v*100)+'%').join('、');
   const imagePrompt = job.result ? undefined : [
-    suite(job) && '这是同一商品的一套图片中的单独一张。以当前单的图片用途和单张要求为准，共用要求仅补充风格；不要拼图、加编号或臆造数据。',
+    kind && '本单只生成一张「'+kind+'」。按本张要求和指定参考图执行，不要在这张图内拼图、加编号或臆造数据。',
+    kind==='标志丝印' && '先查看标志参考图，保持字形和方向。已有矢量转出的标志不再重新描摹。',
     suite(job) && job.annotations[0].setPlan.labels[job.annotations[0].batchIds.indexOf(id)]==='局部细节' && '只放大原图里真实存在的局部。构图外的部件留在画幅外，不要把它们挪到特写中。原有部件位置关系、间距和数量不变。',
     scene && (scene === '自动匹配'
       ? '先看图 1 的实物，按品类选一个真实使用场景。杯壶可用户外茶歇，箱包可用城市通勤，文具可用办公桌，其他商品按用途匹配。只使用一个合适场景。'
@@ -965,7 +1037,7 @@ async function finish({ id, candidatePath, detailReview, inspectionId, partResul
   const done = async () => {
     const report = job.quality ?? await optional(readJson(path.join(job.dir, 'quality.json')));
     const weak = report?.landmarks?.filter(p=>p.weaker).length;
-    const reply=success((weak ? '有 '+weak+' 处细线对比度下降，请放大复核。' : '')+'已合成终稿。请查看 output 复核实际回贴效果。回复中的图片和下载链接都使用同一份终稿，不使用候选图或预览图。文件路径为 ' + output, { id, output, quality:report });
+    const reply=success((weak ? '有 '+weak+' 处细线对比度下降，请放大复核。' : '')+(report?.imprint?.applied?'已按印面轮廓还原徽章原稿。':'')+'已合成终稿。请查看 output 复核实际回贴效果。回复中的图片和下载链接都使用同一份终稿，不使用候选图或预览图。文件路径为 ' + output, { id, output, quality:report });
     if (report?.parts?.length) {
       reply.content.push(asText('以下是回贴后的终稿局部，顺序为 '+report.parts.map(p=>p.label).join('、')+'。和原图逐一对照。候选核对不能替代终稿复核。'+
         (report.protection?.applied?'主体内部已使用原图，边缘、阴影和细小配件仍需核对。':(report.protection?.reason??''))));
@@ -975,6 +1047,12 @@ async function finish({ id, candidatePath, detailReview, inspectionId, partResul
     return reply;
   };
   if (job.result) return done();
+  if (suiteKind(job)==='组合首图') {
+    const image=await composeCover(job,thread);
+    const quality={width:1000,height:1000,sourceWidth:job.width,sourceHeight:job.height,outside:null,composed:true,review:'使用本套成图合成首图'};
+    await storeResult(job,output,image,quality);
+    return done();
+  }
   if (typeof candidatePath !== 'string' || !path.isAbsolute(candidatePath)) throw new Error('请提供 Codex 保存的候选图路径。');
   const candidate = await realpath(candidatePath);
   const generated = path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'generated_images', job.saved?.thread ?? thread ?? '');
@@ -1005,7 +1083,13 @@ async function finish({ id, candidatePath, detailReview, inspectionId, partResul
   if (splitOrder(job)) edit.squareOutput=true;
   const plan=await optional(readJson(path.join(job.dir,'inspection.json')));
   const parts=partChecks(plan,inspectionId,partResults);
-  const rendered=await applyLocalEdit(edited,edit,base);
+  let rendered=await applyLocalEdit(edited,edit,base);
+  let imprint;
+  if (originalImprint(job)) {
+    const restored=await restoreRoundPrint(rendered,path.join(job.dir,refFile(0)));
+    if(restored) rendered=restored;
+    imprint={applied:Boolean(restored)};
+  }
   const joint=job.mode==='scene-local' && plan?.enabled && edit.annotationAlpha && !edit.unlocked;
   const scene=(job.saved?.whole || joint) && job.saved.instruction?.startsWith('智能场景｜');
   const {image,protection}=scene ? await protectScene(edit.original,rendered,
@@ -1013,8 +1097,14 @@ async function finish({ id, candidatePath, detailReview, inspectionId, partResul
   const quality = await assessResult(image, edit, job.annotations, job.saved?.details, parts);
   if (job.mode === 'scene-local') quality.mode = job.mode;
   if (protection) quality.protection=protection;
+  if (imprint) quality.imprint=imprint;
   if (parts) quality.parts=parts;
   if (typeof detailReview === 'string' && detailReview.trim()) quality.review=detailReview.trim().slice(0,240);
+  await storeResult(job,output,image,quality);
+  return done();
+}
+
+async function storeResult(job,output,image,quality) {
   const temporary = path.join(job.dir, randomUUID() + '.png');
   try {
     await writeFile(temporary, image, { mode: 0o600, flag: 'wx' });
@@ -1031,9 +1121,8 @@ async function finish({ id, candidatePath, detailReview, inspectionId, partResul
   if (entry) {
     // The output is already durable. A failed index update can only cause a cache miss.
     await mkdir(path.dirname(entry), { recursive: true, mode: 0o700 }).then(() =>
-      writeCache(entry, id)).catch(() => {});
+      writeCache(entry, job.id)).catch(() => {});
   }
-  return done();
 }
 
 async function respond({ method, params = {} }) {

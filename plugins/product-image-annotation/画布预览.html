@@ -651,12 +651,16 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 .set-line,.set-source,#setProgress{display:flex;align-items:center;gap:10px;justify-content:space-between}
 .set-source{justify-content:flex-start;padding:8px;background:var(--shelf);border-radius:10px}
 .set-source div{min-width:0}
+#setSourceHint{line-height:1.45}
+#setRefs{display:flex;margin-left:auto;gap:3px;flex-shrink:0;flex-wrap:wrap;max-width:66px}
+#setRefs img{width:30px;height:30px;border-radius:5px;background:#fff;object-fit:contain}
+#setRefs[hidden]{display:none}
 #setPhoto{width:48px;height:48px;object-fit:contain;border-radius:6px;background:white}
 #setName{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .set-line{margin:12px 0 6px;font-size:13px;font-weight:600}
 #imageSet select,#setRows input{min-width:0;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--surface,transparent);color:inherit;padding:6px;font:inherit;font-size:13px;min-height:35px}
 #imageSet .set-line select{width:auto;max-width:58%}
-#setRows>div{display:grid;grid-template-columns:20px minmax(80px,25%) minmax(0,1fr) 28px;align-items:center;gap:5px;margin-top:6px}
+#setRows>div{display:grid;grid-template-columns:20px minmax(94px,25%) minmax(0,1fr) 28px;align-items:center;gap:5px;margin-top:6px}
 #setRows button{padding:0;font-size:18px;color:var(--muted)}
 #setRows span{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 #setAdd{font-size:13px;background:none;padding:3px 0;min-height:30px}
@@ -668,7 +672,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 #setSummary{margin-right:auto;color:var(--muted)}
 #setProgress button{font-size:12px;padding:4px 9px;min-height:32px}
 #setReceipt{font-size:12px;overflow-wrap:anywhere;width:100%;color:var(--accent)}
-@media(max-width:375px){#editor #quickSplit svg{display:none}#editor #quickSet{padding-inline:4px}#setRows>div{gap:3px;grid-template-columns:16px 80px minmax(0,1fr) 24px}}
+@media(max-width:375px){#editor #quickSplit svg{display:none}#editor #quickSet{padding-inline:4px}#setRows>div{gap:3px;grid-template-columns:16px 88px minmax(0,1fr) 24px}}
 </style>
 </head>
 <body>
@@ -956,7 +960,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   <button id="vecPick" class="empty">
     <svg width="36" height="36" viewBox="0 0 32 32" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M5 23Q5 8 16 8T27 23M4 8h24"/><g fill="var(--paper)"><rect x="13" y="5" width="6" height="6"/><rect x="2" y="20" width="6" height="6"/><rect x="24" y="20" width="6" height="6"/></g></svg>
     <strong>选择或粘贴 LOGO</strong><span>平面图形效果最佳，推荐透明 PNG</span>
-    <span>最多 12 色 · 400 万像素 · 8 MB</span>
+    <span>自动适配大图 · 最多 12 个色层 · 32 MB</span>
   </button>
   <div id="vecWork" hidden>
     <div class="vecRow">
@@ -993,8 +997,8 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 </dialog>
 <dialog id="imageSet" aria-labelledby="setTitle">
   <div class="dialog-head"><h2 id="setTitle">一键套图</h2><button id="setClose" type="button" aria-label="关闭套图">×</button></div>
-  <div class="set-source"><img id="setPhoto" alt="套图原图"><div><strong id="setName"></strong><div class="small">每张都用这张原图，保留当前草稿</div></div></div>
-  <div class="set-line"><b>出图清单</b><select id="setTemplate" aria-label="套图模板"><option value="3">基础 3 张</option><option value="5">商品展示 5 张</option><option value="9">详情页 9 张</option><option value="" disabled>自定义</option></select></div>
+  <div class="set-source"><img id="setPhoto" alt="套图原图"><div><strong id="setName"></strong><div class="small" id="setSourceHint">每张都用这张原图，保留当前草稿</div></div><div id="setRefs" hidden></div></div>
+  <div class="set-line"><b>出图清单</b><select id="setTemplate" aria-label="套图模板"><option value="brand">印标套图 · 5 张</option><option value="3">基础 3 张</option><option value="5">商品展示 5 张</option><option value="9">详情页 9 张</option><option value="" disabled>自定义</option></select></div>
   <div id="setRows"></div>
   <button id="setAdd" type="button">＋ 添加一张</button>
   <div class="set-line"><label for="setReturn">生成后回到画布</label><select id="setReturn"></select></div>
