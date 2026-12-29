@@ -41,7 +41,16 @@ function field(doc,key){
     }
   }
 }
-const colourName=/^[一-龥]{0,5}(?:[黑白灰红粉橙黄绿蓝紫棕咖啡褐青金银杏米茶驼橘彩]|卡其)色?$/;
+// Only remove an identifiable colour. Unrecognised options must not share one set of dimensions.
+const colourWord=/(?:奶茶杏|月光银|曜石灰|樱花粉|卡其|咖啡|香槟金|玫瑰金|藏青|透明|(?:浅|深|亮|乳|纯|象牙|米|天|宝|酒|墨|军|草|雾霾|湖|海|炭|碳|本|原|藏|水|暗|大|玫|粉|橄榄)?[黑白灰红粉橙黄绿蓝紫棕咖褐青金银杏米茶驼橘彩])色?|(?:black|white|gr[ea]y|red|green|blue|pink|yellow|purple|orange|brown|khaki|beige|navy|silver|gold)\b/i;
+function splitColour(label){
+  const text=label.trim().replace(/款$/,'').trim();
+  const colour=text.match(colourWord);
+  if(!colour)return {color:text,detail:text};
+  const detail=(text.slice(0,colour.index)+' '+text.slice(colour.index+colour[0].length)).trim()
+    .replace(/^[-·：: /]+|[-·：: /]+$/g,'');
+  return {color:colour[0],detail};
+}
 // Unit may follow each axis (30cm×35cm) or the whole measurement (宽30高35厘米).
 const axis=String.raw`(\d+(?:\.\d+)?)\s*(厘米|毫米|英寸|英尺|公分|inch(?:es)?|cm|mm|in\b|["″]|米(?!色)|m\b)?`;
 const dimensions=new RegExp(String.raw`(?:宽(?:度)?\s*[:：]?\s*)?`+axis+
@@ -75,22 +84,19 @@ export function parseOffer(doc,offer){
     const inline=size&&size.index<prefix.length;
     const before=inline?prefix.slice(0,size.index).trim():prefix.trim();
     const after=inline?prefix.slice(size.index+size[0].length).trim():'';
-    // A seller may list a style first, then a colour. Keep the style and capacity in the group.
-    const style=name.match(/^(.+款|(?:【[^】]+】)+)\s*[-·：:]?\s*([一-龥]{1,8})$/);
-    const styled=style&&colourName.test(style[2])?style:null;
     const variant=name.slice(prefix.length).replace(/[【】]/g,' ').replace(/\*/g,' × ').trim();
-    // Keep any suffix after dimensions, e.g. "厚5cm" or "加厚", unless it is the colour itself.
-    const suffixColour=!before&&colourName.test(after);
-    const color=styled?.[2]||(suffixColour?after:before).replace(/款$/,'').trim()||name;
+    const style=name.match(/^(.+款|(?:【[^】]+】)+)\s*[-·：:]?\s*([一-龥]{1,8})$/);
+    const styled=style&&!splitColour(style[2]).detail?style:null;
+    const suffixColour=!before&&after&&!splitColour(after).detail;
+    const label=splitColour(suffixColour?after:before);
+    const color=styled?.[2]||label.color||name;
     const depth=after.match(/^厚(?:度)?\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:cm|厘米|公分)$/i);
     const useDepth=depth&&!sizes[2]&&unit==='cm'&&number(Number(depth[1]));
     if(useDepth)sizes[2]=Number(depth[1]);
     const dims=/^(cm)?$/.test(unit)?sizes:[];
     const measure=mixed?size[0].trim():sizes.filter(Boolean).join(' × ')+(unit?' '+unit:'');
     const extra=suffixColour||useDepth?'':after;
-    // If another specification is present, keep it out of a generic colour-only group.
-    const detail=before.match(/\d.*$/)?.[0].trim();
-    const spec=styled?.[1]||[detail,inline&&measure,extra,variant].filter(Boolean).join(' · ')||'按商品图选款';
+    const spec=styled?.[1]||[label.detail,inline&&measure,extra,variant].filter(Boolean).join(' · ')||'按商品图选款';
     const key=JSON.stringify([spec,sizes,unit]);
     if(!groups.has(key))groups.set(key,{spec,dims,items:[]});
     const g=groups.get(key);

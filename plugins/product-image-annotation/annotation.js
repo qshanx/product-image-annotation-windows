@@ -1471,7 +1471,7 @@
     if (!filesDragged(event)) return;
     event.preventDefault();
     document.body.removeAttribute('data-drag');
-    if (splitDialog.open || pagePicker.open || $('detailViewer').open) return;
+    if (splitDialog.open || pagePicker.open || $('detailViewer').open || $('tradeDialog').open) return;
     const files = [...event.dataTransfer.files];
     if (vector.open) vectorFiles(files);
     else if (batch.open) void addBatch(files);
@@ -3433,7 +3433,8 @@
   {
     const dlg=$('tradeDialog'),url=$('trURL'),find=$('trFind'),submit=$('trSubmit');
     const selected=new Map(), previews=new Map();
-    let info,group,logo='',saving=false,previewId=0,lookup=0;
+    let info,group,logo='',saving=false,previewId=0,lookup=0,selection=0,logoId=0;
+    let previewQueue=Promise.resolve();
     const num=k=>Number($(k).value);
     const err=s=>{$('trError').textContent=s||''};
     const send=(action,args)=>callTool('trade_product_set',{action,...args},action==='make'?270000:40000).then(r=>r.structuredContent);
@@ -3460,21 +3461,33 @@
       err();btn.setAttribute('aria-pressed',String(!was));update();
       const key=++previewId, item=was?selected.keys().next().value:i;
       $('trShown').textContent='';if(item===undefined){$('trPhoto').removeAttribute('src');return}
-      const current=group;
+      const epoch=selection;
       try{
         if(!previews.has(item)){
           $('trShown').textContent='正在读取实拍…';
-          const {thumb}=await send('preview',{token:info.token,group:num('trGroup'),indices:[item]});
-          if(group!==current)return;
-          previews.set(item,'data:image/jpeg;base64,'+thumb);
+          // The backend serves one request at a time. Start each timeout only at the front of the queue.
+          const work=previewQueue.then(async()=>{
+            if(epoch!==selection||!dlg.open||!selected.has(item)||previews.has(item))return;
+            const {thumb}=await send('preview',{token:info.token,group:num('trGroup'),indices:[item]});
+            if(epoch===selection)previews.set(item,'data:image/jpeg;base64,'+thumb);
+          });
+          previewQueue=work.catch(()=>{});
+          await work;
         }
-        if(key===previewId){$('trPhoto').src=previews.get(item);$('trShown').textContent='预览 · '+group.items[item].color;}
+        if(epoch===selection&&key===previewId&&previews.has(item)){
+          $('trPhoto').src=previews.get(item);$('trShown').textContent='预览 · '+group.items[item].color;
+        }
       }catch(e){
-        if(current===group&&selected.has(item)&&!previews.has(item)){selected.get(item)?.setAttribute('aria-pressed','false');selected.delete(item);$('trShown').textContent='读取失败，请重选';err(e.message)}
-      }finally{update()}
+        if(epoch===selection&&selected.has(item)&&!previews.has(item)){
+          selected.get(item).setAttribute('aria-pressed','false');selected.delete(item);
+          if(key===previewId){$('trPhoto').removeAttribute('src');$('trShown').textContent='读取失败，请重选'}
+          err(group.items[item].color+' · '+e.message);
+        }
+      }finally{if(epoch===selection)update()}
     }
     function chooseGroup(){
-      ++previewId;
+      ++previewId;++selection;
+      $('trPhoto').removeAttribute('src');
       group=info.groups[num('trGroup')];
       selected.clear();previews.clear();
       ['trWidth','trHeight','trDepth'].forEach((k,i)=>$(k).value=group.dims[i]||'');
@@ -3549,20 +3562,34 @@
     $('trGroup').onchange=chooseGroup;
     for(const k of ['trWidth','trHeight','trDepth','trCommon'])$(k).oninput=update;
     $('trUpload').onclick=()=>$('trFile').click();
-    $('trFile').onchange=async e=>{
-      const file=e.target.files[0];if(!file)return;
-      e.target.value='';logo='';err();update();
+    dlg.onclose=()=>{++selection;++logoId};
+    $('trFile').onchange=e=>{
+      const file=e.target.files[0];e.target.value='';
+      if(file)void loadLogo(file);
+    };
+    listen(dlg,'drop',e=>{
+      if(!filesDragged(e))return;
+      e.preventDefault();e.stopPropagation();document.body.removeAttribute('data-drag');
+      if(saving)return;
+      if(e.dataTransfer.files.length!==1)return err('请一次拖入一张 SVG 或 PNG 标志。');
+      void loadLogo(e.dataTransfer.files[0]);
+    });
+    async function loadLogo(file){
+      if(saving||!dlg.open)return;
+      const id=++logoId;
+      logo='';$('trLogo').hidden=true;$('trUpload').textContent='＋ 上传 LOGO';err();update();
       const objectURL=URL.createObjectURL(file);
       try{
         if(file.size>2500000||!/\.(svg|png)$/i.test(file.name))throw Error('请上传 2.5 MB 以内的透明底 SVG 或 PNG。');
         const img=new Image();img.src=objectURL;await img.decode();
+        if(id!==logoId||!dlg.open)return;
         const cv=document.createElement('canvas'),s=Math.min(1024/img.naturalWidth,1024/img.naturalHeight);
         cv.width=Math.max(1,Math.round(s*img.naturalWidth));cv.height=Math.max(1,Math.round(s*img.naturalHeight));
         const ctx=cv.getContext('2d');ctx.drawImage(img,0,0,cv.width,cv.height);
         const png=cv.toDataURL();logo=png.split(',')[1];$('trLogo').src=png;$('trLogo').hidden=false;$('trUpload').textContent='更换 LOGO';
-      }catch(e){$('trLogo').hidden=true;err(e.message||'请核对文件格式。')}
-      finally{URL.revokeObjectURL(objectURL);update()}
-    };
+      }catch(e){if(id===logoId)err(e.message||'请核对文件格式。')}
+      finally{URL.revokeObjectURL(objectURL);if(id===logoId)update()}
+    }
     submit.onclick=async()=>{
       if(saving||submit.disabled)return;
       saving=true;err();const controls=[...dlg.querySelectorAll('button,input,textarea,select')];
