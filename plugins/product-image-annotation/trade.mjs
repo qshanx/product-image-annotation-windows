@@ -43,9 +43,14 @@ function field(doc,key){
 }
 // Only remove an identifiable colour. Unrecognised options must not share one set of dimensions.
 const colourWord=/(?:奶茶杏|月光银|曜石灰|樱花粉|卡其|咖啡|香槟金|玫瑰金|藏青|透明|(?:浅|深|亮|乳|纯|象牙|米|天|宝|酒|墨|军|草|雾霾|湖|海|炭|碳|本|原|藏|水|暗|大|玫|粉|橄榄)?[黑白灰红粉橙黄绿蓝紫棕咖褐青金银杏米茶驼橘彩])色?|(?:black|white|gr[ea]y|red|green|blue|pink|yellow|purple|orange|brown|khaki|beige|navy|silver|gold)\b/i;
+// Read an edge, not the first matching character inside a material or part such as 金属 or 茶隔.
+const colourEnd=new RegExp('(?:'+colourWord.source+')$','i');
+const colourStart=new RegExp('^(?:'+colourWord.source+')','i');
 function splitColour(label){
   const text=label.trim().replace(/款$/,'').trim();
-  const colour=text.match(colourWord);
+  const suffix=text.match(colourEnd);
+  const prefix=text.match(colourStart);
+  const colour=suffix||(prefix&&(/色$|^[a-z]+$/i.test(prefix[0])||/^[\s\d-]/.test(text.slice(prefix[0].length)))?prefix:null);
   if(!colour)return {color:text,detail:text};
   const detail=(text.slice(0,colour.index)+' '+text.slice(colour.index+colour[0].length)).trim()
     .replace(/^[-·：: /]+|[-·：: /]+$/g,'');
