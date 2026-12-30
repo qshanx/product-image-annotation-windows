@@ -1,0 +1,19 @@
+name: Windows candidate MCP regression
+on:
+  push:
+    branches: [codex/windows-0448-verify]
+    paths: ['.github/workflows/candidate-check.yml']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Run packaged Node and Sharp
+        shell: pwsh
+        run: |
+          foreach ($test in @('auto-trade', 'resume-trade', 'read-1688-product')) {
+            & .\plugins\product-image-annotation\bin\node.exe "test/$test.mjs"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
