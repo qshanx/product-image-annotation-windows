@@ -92,7 +92,7 @@ const tools = [
     annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:true},
   },
   {name:'trade_product_set',description:'读取公开 1688 商品或已保存页面的款式、预览同规格商品或创建外贸套图。',
-    inputSchema:input({action:choice('lookup','saved','preview','make'),url:string,page:string,token:string,group:{type:'integer'},indices:{type:'array',items:{type:'integer'}},width:{type:'number'},height:{type:'number'},depth:{type:'number'},ink:string,logo:string,common:string,target:{type:'integer'}},['action']),_meta:appOnly},
+    inputSchema:input({action:choice('lookup','saved','preview','make'),url:string,page:string,token:string,group:{type:'integer'},indices:{type:'array',items:{type:'integer'}},process:string,position:string,angle:{type:'number'},length:{type:'number'},width:{type:'number'},height:{type:'number'},depth:{type:'number'},ink:string,logo:string,common:string,target:{type:'integer'}},['action']),_meta:appOnly},
   {name:'compose_trade_set',description:'外贸套图专用。白底款和场景完成后传入第一条单号，按实物合成丝印、尺寸和 1000 像素首图，返回独立 PNG 路径。placement 是首张白底图上实物的可印区域，左上角 x,y 和宽高 w,h 均为整张图的比例。proof 先预览，不交付。',inputSchema:input({id:string,proof:{type:'boolean'},placement:input({x:{type:'number'},y:{type:'number'},w:{type:'number'},h:{type:'number'}},['x','y','w','h'])},['id'])},
   {
     name: 'open_product_vector',
@@ -855,7 +855,7 @@ function suite(job) {
   return job.saved?.whole && !batchLabels && Array.isArray(ids) && ids.length>=2 && ids.length<=(plan?.trade?20:9) &&
     ids.includes(job.id) && new Set(ids).size===ids.length && ids.every(id=>typeof id==='string'&&jobPattern.test(id)) &&
     Array.isArray(plan?.labels) && plan.labels.length===ids.length &&
-    plan.labels.every(label=>typeof label==='string' && /^[一-龥]{2,8}$/.test(label)) &&
+    plan.labels.every(label=>typeof label==='string' && (plan.trade ? /^(?:[一-龥]{2,18}|UV 印刷效果)$/ : /^[一-龥]{2,8}$/).test(label)) &&
     (!plan.labels.includes('组合首图') || (plan.labels.indexOf('组合首图')===ids.length-1 &&
       ['白底主图','使用场景'].every(label=>plan.labels.includes(label)))) &&
     Number.isInteger(plan.returnIndex) && plan.returnIndex>=0 && plan.returnIndex<ids.length;
@@ -1104,7 +1104,7 @@ async function finish({ id, candidatePath, detailReview, inspectionId, partResul
   if (splitOrder(job)) edit.squareOutput=true;
   const trade=suite(job)&&job.annotations[0].setPlan.trade===true ? await tradeStage(job,loadJob) : null;
   if(trade){
-    // Only the internal compositor can finish the final three jobs. A verified
+    // Only the internal compositor can finish the derived jobs. A verified
     // product set can be reframed as a square even if its SKU photo is not.
     const {index,plan}=trade;
     if((index>plan.n)!==localComposition)throw Error('请用本套首单合成丝印、尺寸和展示首图。');
@@ -1128,8 +1128,9 @@ async function finish({ id, candidatePath, detailReview, inspectionId, partResul
   // Reframed cutouts and composed layouts don't share the source photo's coordinates.
   const quality=await assessResult(image,edit,job.annotations,trade?[]:job.saved?.details,trade?undefined:parts);
   if(trade){
-    const note=job.annotations[0],remain=note.batchIds.length-note.batchIds.indexOf(id);
-    quality.trade=remain===1?'整套合成 · 核对版式':remain===2?'英寸换算 · 核对尺寸':remain===3?'矢量印花 · 核对位置':remain===4?'场景 · 核对使用方式':'白底单品 · 核对实拍';
+    const label=trade.plan.labels[trade.index];
+    quality.trade=({'展示首图':'整套合成 · 核对版式','英文尺寸':'英寸换算 · 核对尺寸',
+      '丝印效果':'矢量印花 · 核对位置','使用场景':'场景 · 核对使用方式'})[label]||(label.endsWith('效果')?'印刷效果 · 核对位置':'白底单品 · 核对实拍');
   }
   if (job.mode === 'scene-local') quality.mode = job.mode;
   if (protection) quality.protection=protection;
@@ -1190,8 +1191,8 @@ async function respond({ method, params = {} }) {
         case 'trade_product_set':return success('外贸套图',await tradeRequest(args,thread,{prepare,directory,claimSend}));
         case 'compose_trade_set':{
           const pack=await composeTrade(args.id,thread,{loadJob,finish,outputName},args.placement,args.proof);
-          if(pack.proof)return success('请放大检查以下三份预览，再按相同位置合成。\n'+pack.files.join('\n'),pack);
-          if(pack.chat)Object.assign(pack,await deliverChat(pack,directory(args.id)));
+          if(pack.proof)return success('请放大检查以下预览，再按相同位置合成。\n'+pack.files.join('\n'),pack);
+          Object.assign(pack,await deliverChat(pack,directory(args.id)));
           return success('外贸套图已生成。请接着调用 open_product_image_annotation，传本次合成的 id 和 view=gallery 一次展示本套逐图修改入口。保留回传图和下载链接。\n'+JSON.stringify(pack),pack);
         }
         case 'open_product_vector':

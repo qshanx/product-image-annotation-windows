@@ -34,8 +34,8 @@ try {
   await assert.rejects(plan({token,variants:[1,1]}),/重复/);
   await assert.rejects(plan({token,variants:[3]}),/款号/);
   await assert.rejects(plan({token,returnImage:7}),/回传/);
-  await assert.rejects(plan({token,process:'刺绣'}),/丝印/);
-  const incomplete=await plan({token,variants:[1],process:'单色丝印',ink:'#123456',action:'create'});
+  await assert.rejects(plan({token,process:'未知工艺'}),/丝印/);
+  const incomplete=await plan({token,variants:[1],position:'正面居中',angle:0,process:'单色丝印',ink:'#123456',action:'create'});
   assert.equal(incomplete.missing.length,1);assert.match(incomplete.missing[0],/LOGO/);
   assert(!incomplete.modelJobs);
   const logo=await sharp({create:{width:40,height:40,channels:4,background:'#0000'}})

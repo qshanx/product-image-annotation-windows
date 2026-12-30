@@ -686,6 +686,11 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 #galleryBack{margin-bottom:6px;flex:none}
 #galleryGrid button[aria-busy=true]{cursor:progress}
 #browseResults{margin-bottom:6px}
+#tradeDialog .printSettings{display:grid;grid-template-columns:repeat(auto-fit,minmax(122px,1fr));gap:10px;margin:12px 0}
+.printSettings label{display:grid;gap:5px;font-size:13px;min-width:0}
+#tradeDialog .printSettings select,#tradeDialog .printSettings input{width:100%;min-width:0}
+#tradeDialog [hidden]{display:none!important}#tradeDialog summary{cursor:pointer;font-size:13px;padding:10px 0}
+#trLong input{width:105px}#trBrand{flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -793,9 +798,14 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 #tradeDialog footer{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--paper);padding-top:12px}
 #trSubmit{white-space:nowrap;padding-inline:18px}
 @media(max-width:430px){#tradeDialog .trBody{grid-template-columns:90px 1fr;gap:10px}#trPhoto{width:90px;height:90px}#tradeDialog{padding:13px}#tradeDialog .dims label{display:grid}#tradeEntry strong{display:none}#trCost{max-width:55%}}
+#tradeDialog .printSettings{display:grid;grid-template-columns:repeat(auto-fit,minmax(122px,1fr));gap:10px;margin:12px 0}
+.printSettings label{display:grid;gap:5px;font-size:13px;min-width:0}
+#tradeDialog .printSettings select,#tradeDialog .printSettings input{width:100%;min-width:0}
+#tradeDialog [hidden]{display:none!important}#tradeDialog summary{cursor:pointer;font-size:13px;padding:10px 0}
+#trLong input{width:105px}#trBrand{flex-wrap:wrap}
 </style>
 <div id="tradeEntry">
-<strong>1688</strong><input id="trURL" type="url" autocomplete="off" placeholder="粘贴 1688 商品链接" aria-label="1688 商品链接"><button id="trFind" title="手动选款、设置尺寸和印花">手动选款</button><button class="primary" id="trAuto" title="交给当前对话，只补缺少的参数">自动套图</button>
+<strong>1688</strong><input id="trURL" type="url" autocomplete="off" placeholder="粘贴 1688 商品链接" aria-label="1688 商品链接"><button id="trFind" title="手动选款、设置尺寸和印花">五项设置</button><button class="primary" id="trAuto" title="交给当前对话，只补缺少的参数">自动套图</button>
 </div>
 <div id="trResume" hidden>可在浏览器打开这条链接，完成验证后把商品详情页另存为 HTML。<button id="trPick">选择已保存的商品页</button><input id="trPage" type="file" accept=".html,.htm" hidden></div>
 <dialog id="tradeDialog" aria-labelledby="trHeading">
@@ -805,8 +815,13 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 <div><img id="trPhoto" alt="款式实拍"><small id="trPrimary"></small><small id="trShown" style="display:block"></small></div>
 <div style="min-width:0"><select id="trGroup" aria-label="选择商品规格"></select><div id="trChoices"></div></div>
 </div>
-<div class="trLine"><h3>核对主体尺寸</h3><small>厘米 → 英寸</small></div>
-<div class="dims">
+<div class="printSettings">
+<label>印刷工艺<select id="trMethod"><option>单色丝印</option><option>激光雕刻</option><option>UV 印刷</option><option>热转印</option><option>刺绣</option></select></label>
+<label>印刷位置<select id="trPosition"><option>正面居中</option><option>上部居中</option><option>下部居中</option><option>笔杆中部</option><option>左胸</option><option>右胸</option></select></label>
+<label>印刷方向<select id="trAngle"><option value="0">横向正读</option><option value="90">向右转 90°</option><option value="-90">向左转 90°</option><option value="180">倒转 180°</option><option value="custom">自定角度</option></select><input id="trDegrees" type="number" aria-label="自定角度" min="-360" max="360" value="0" hidden></label>
+</div>
+<div class="trLine"><h3>产品尺寸</h3><select id="trSize" aria-label="尺寸方式"><option value="box">宽 × 高</option><option value="long">长度</option></select><small>厘米 → 英寸</small></div>
+<div id="trLong" hidden><label>长度（cm） <input type="number" id="trLength" step="any" min="0.01"></label></div><div id="trBox" class="dims">
 <label>宽<input type="number" id="trWidth" min="0.01" step="any"></label>
 <label>高<input type="number" id="trHeight" min="0.01" step="any"></label>
 <label>厚<input type="number" id="trDepth" placeholder="选填" min="0.01" step="any"></label>
@@ -816,13 +831,13 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 <img id="trLogo" alt="印花" hidden>
 <input type="file" accept=".svg,.png,image/svg+xml,image/png" id="trFile" hidden>
 <button class="outline" id="trUpload">＋ 上传 LOGO</button>
-<small style="flex:1">单色丝印 · 正面居中</small>
-<label class="trLine">墨色<input type="color" value="#0e5242" id="trInk"></label>
+<small style="flex:1">透明底 SVG / PNG</small>
+<label class="trLine">LOGO 颜色<input type="color" value="#0e5242" id="trInk"></label>
 </div>
-<div class="trLine"><h3>整套要求</h3><small id="trLimit">0 / 1000</small></div>
+<details><summary>更多设置 · 要求与回传图片</summary><div class="trLine"><h3>整套要求</h3><small id="trLimit">0 / 1000</small></div>
 <textarea id="trCommon" rows="2" placeholder="选填，例如保留原色和织纹，场景用自然光"></textarea>
 <div class="trLine"><strong>生成后回到画布</strong><select aria-label="回传图片" id="trTarget"></select></div>
-<div role="status" id="trError"></div>
+</details><div role="status" id="trError"></div>
 <footer><div id="trCost"></div><button class="primary" id="trSubmit" disabled>生成套图</button></footer>
 </dialog>
     <div class="importActions"><button id="beginBatch" class="outline" hidden>批量修图</button><button id="vecBegin" class="outline" hidden>LOGO 转矢量</button></div>
