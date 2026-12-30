@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const version = '0.4.44';
+  const version = '0.4.45';
   const windowsKeys = /^Win/i.test(navigator.userAgentData?.platform || navigator.platform);
   for (const id of ['primary','followSend']) $(id).setAttribute('aria-keyshortcuts', windowsKeys ? 'Control+Enter' : 'Meta+Enter');
   $('canvasVersion').textContent = 'v' + version;
@@ -3544,18 +3544,67 @@
         $('trResume').hidden=!/^https:\/\/detail\.1688\.com\/offer\/\d{6,18}\.html(?:[?#]\S*)?$/i.test(v);
         notice(e instanceof SyntaxError?'款式数据不完整，请重新保存商品页。':e.message,true);
       }
-      finally{find.disabled=false;find.textContent='外贸套图'}
+      finally{find.disabled=false;find.textContent='手动选款'}
     }
+    const auto=$('trAuto');
+    let handed='',watchTimer;
+    lifecycle.signal.addEventListener('abort',()=>clearTimeout(watchTimer),{once:true});
+    // Follow only the newly submitted offer while its original canvas is idle.
+    // The normal job view takes over polling after the last member is saved.
+    function followOffer(offer,since,revision){
+      clearTimeout(watchTimer);
+      const current=()=>!lifecycle.signal.aborted&&view==='empty'&&change===revision&&handed===offer&&Date.now()-since<1800000;
+      async function check(delay){
+        if(!current())return;
+        if(!document.hidden&&!document.querySelector('dialog[open]')){
+          try{
+            const {jobs}=await getJob();
+            const last=jobs.find(job=>{
+              const note=job.annotations[0];
+              return job.createdAt>=since&&job.name.startsWith('1688-'+offer+'-')&&
+                note?.setPlan?.trade&&note.batchIds.at(-1)===job.id&&['submitted','processing','complete'].includes(job.status);
+            });
+            if(!current())return;
+            if(last&&!document.querySelector('dialog[open]')){
+              const note=last.annotations[0];
+              return void showRecord(note.batchIds[note.setPlan.returnIndex]);
+            }
+          }catch{ /* a temporary disconnect must not resubmit the message */ }
+        }
+        if(current())watchTimer=setTimeout(()=>check(Math.min(delay*2,30000)),delay);
+      }
+      watchTimer=setTimeout(()=>check(2500),1500);
+    }
+    auto.onclick=async()=>{
+      if(!connected||auto.disabled||find.disabled||saving)return;
+      const matches=[...url.value.matchAll(/(?:^|[\s(（【「《，,：:])https?:\/\/(?:detail\.|detail\.m\.|m\.)1688\.com\/offer\/(\d{6,18})\.html(?=$|[?#\s)）】」》，,。])/gi)];
+      const id=/^\d{6,18}$/.test(url.value.trim())?url.value.trim():matches.length===1?matches[0][1]:'';
+      if(!id){notice('请粘贴一个 1688 商品详情链接或商品编号。',true);url.focus();return}
+      if(id===handed)return notice('已交给当前对话，请查看对话中的进度。');
+      auto.disabled=find.disabled=url.disabled=true;
+      auto.textContent='提交中…';
+      const since=Date.now(),revision=change;
+      try{
+        const text='请直接在当前聊天用 prepare_1688_trade_set 按外贸模板制作整套图，先核对款式图，缺项一次问齐，资料齐全后直接生成并逐张交付，无需打开画布。商品链接 https://detail.1688.com/offer/'+id+'.html';
+        handed=id;
+        const response=await request('ui/message',{role:'user',content:[{type:'text',text}],_meta:{'openai/message':{target:'active',send:true}}});
+        if(!response||response.isError)throw Error();
+        followOffer(id,since,revision);
+        notice('已交给当前对话。缺项在聊天里补充，结果会回到这里。');
+      }catch{
+        handed='';notice('未确认对话收到链接，请先核对聊天记录，再决定是否重试。',true);
+      }finally{auto.disabled=find.disabled=url.disabled=false;auto.textContent='自动套图'}
+    };
     find.onclick=()=>inspect();
-    url.oninput=()=>{$('trResume').hidden=true;};
+    url.oninput=()=>{$('trResume').hidden=true;clearTimeout(watchTimer);handed='';};
     $('trPick').onclick=()=>$('trPage').click();
     $('trPage').onchange=e=>{const file=e.target.files[0];e.target.value='';if(file)void inspect(file)};
-    url.onkeydown=e=>{if(!e.isComposing&&e.key==='Enter'){e.preventDefault();inspect()}};
+    url.onkeydown=e=>{if(!e.isComposing&&e.key==='Enter'){e.preventDefault();auto.click()}};
     listen(window,'paste',e=>{
       if(view!=='empty'||document.querySelector('dialog[open]')||saving||find.disabled)return;
       const link=e.clipboardData?.getData('text/plain').trim();
-      if(!/^https:\/\/detail\.1688\.com\/offer\/\d+\.html(?:[?#]\S*)?$/i.test(link))return;
-      e.preventDefault();url.value=link;void inspect();
+      if(e.target===url||!/^https:\/\/detail\.1688\.com\/offer\/\d+\.html(?:[?#]\S*)?$/i.test(link))return;
+      e.preventDefault();url.value=link;url.oninput();url.focus();
     });
     $('trClose').onclick=()=>{if(!saving)dlg.close()};
     dlg.oncancel=e=>{if(saving)e.preventDefault()};
@@ -3872,7 +3921,8 @@
       try{
         const item=id===record.id?record:await getJob(id);
         if(!button.isConnected || record?.id!==job.id || view!=='run')return false;
-        button.textContent=(isSet?(i+1)+' ':'')+label+' · '+(item.status==='complete'?'已完成':statuses[item.status]?.[0]||'待核实');
+        const composing=plan?.trade&&i>=ids.length-3&&item.status==='submitted';
+        button.textContent=(isSet?(i+1)+' ':'')+label+' · '+(item.status==='complete'?'已完成':composing?'待合成':statuses[item.status]?.[0]||'待核实');
         if(item.status==='complete')button.dataset.done='1';
         if(item.status==='failed')return false;
         return id!==job.id&&!button.dataset.done;
@@ -3945,7 +3995,10 @@
       batchTabs(record);
     }
 
-    const [label, details] = statuses[record.status] ?? ['状态待核实', '请刷新状态。'];
+    const batch=record.annotations[0];
+    const toCompose=record.status==='submitted'&&batch?.setPlan?.trade&&batch.batchIds.slice(-3).includes(record.id);
+    const [label, details] = toCompose ? ['等待合成','白底图和使用场景完成后，自动合成丝印、尺寸和展示首图。']
+      : statuses[record.status] ?? ['状态待核实', '请刷新状态。'];
     const pendingSend = record.status === 'prepared' && record.dispatchPending;
     const sending = transmitting && record.status === 'prepared';
     $('runStatus').textContent = sending ? '正在发送…' : pendingSend ? '发送待确认' : label;
