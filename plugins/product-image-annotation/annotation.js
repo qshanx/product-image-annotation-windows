@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const version = '0.4.46';
+  const version = '0.4.47';
   const windowsKeys = /^Win/i.test(navigator.userAgentData?.platform || navigator.platform);
   for (const id of ['primary','followSend']) $(id).setAttribute('aria-keyshortcuts', windowsKeys ? 'Control+Enter' : 'Meta+Enter');
   $('canvasVersion').textContent = 'v' + version;

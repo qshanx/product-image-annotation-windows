@@ -39,13 +39,13 @@ function readSize(name){
 export function parseOffer(doc,offer){
   return tradeGroups(offerFields(doc,offer),offer);
 }
-export function tradeGroups({title,props},offer){
+export function tradeGroups({title,props},offer,includeMissing=false){
   need(props.length,'该页面未提供公开款式数据，请补充商品图。');
   const groups=new Map();let conflicts=0;
-  const pictureProp=props.find(p=>Array.isArray(p?.value)&&p.value.some(v=>v?.imageUrl));
+  const pictureProp=includeMissing?props[0]:props.find(p=>Array.isArray(p?.value)&&p.value.some(v=>imageLink(v?.imageUrl)));
   for(const v of (pictureProp?.value||[]).slice(0,350)){
     const url=imageLink(v?.imageUrl);
-    if(!url)continue;
+    if(!url&&!includeMissing)continue;
     // A combined SKU often stores its construction and size AFTER the semicolon.
     const [base,...rest]=String(v.name||v.value||'').slice(0,300).split(/[;；]/).map(x=>x.trim());
     const option=rest.filter(x=>x&&!/^(?:其他|其它)$/.test(x)).join(' · ');
@@ -86,15 +86,20 @@ export function tradeGroups({title,props},offer){
   need(groups.size,'没有带独立原图的商品规格，无法自动套图。');
   return {title:(title||'1688 商品').slice(0,90),offer,groups:[...groups.values()],conflicts};
 }
+export async function verifiedPhoto(bytes,extension){
+  const raw=sharp(bytes,{limitInputPixels:20000000,failOn:'warning'});
+  const meta=await raw.metadata();
+  need(['jpeg','png','webp'].includes(meta.format)&&(!extension||meta.format===extension.replace(/^jpg$/,'jpeg'))&&
+    !(meta.pages>1)&&meta.width>=180&&meta.height>=180,'请提供可完整解码的同款原图，短边至少 180 像素。');
+  const jpeg=await raw.autoOrient().flatten({background:'white'}).resize({width:2400,height:2400,fit:'inside',withoutEnlargement:true})
+    .jpeg({quality:98,chromaSubsampling:'4:4:4'}).toBuffer();
+  if((!extension||(!meta.exif&&!meta.xmp&&!meta.iptc&&!meta.comments?.length))&&meta.format==='jpeg'&&(!meta.orientation||meta.orientation===1)&&Math.max(meta.width,meta.height)<=2400)return bytes;
+  return jpeg;
+}
 export async function getAsset(item){
-  if(!item.bytes){
-    const bytes=await fetchPublic(item.url,8*1024*1024);
-    const raw=sharp(bytes,{limitInputPixels:20000000});
-    const meta=await raw.metadata();
-    need(['jpeg','png','webp'].includes(meta.format)&&meta.width>=180&&meta.height>=180,'商品图不完整，请更换款式。');
-    item.bytes=await raw.autoOrient().resize({width:2400,height:2400,fit:'inside',withoutEnlargement:true}).jpeg({quality:98,chromaSubsampling:'4:4:4'}).toBuffer();
-    if(meta.format==='jpeg'&&(!meta.orientation||meta.orientation===1)&&Math.max(meta.width,meta.height)<=2400)item.bytes=bytes;
-  }
+  if(item.bytes)return item.bytes;
+  need(item.url,'缺少这一款的商品图。');
+  item.bytes=await verifiedPhoto(await fetchPublic(item.url,8*1024*1024));
   return item.bytes;
 }
 export async function tradeRequest(a,thread,api,chat){
@@ -127,7 +132,8 @@ export async function tradeRequest(a,thread,api,chat){
     return {thumb:(await sharp(await getAsset(items[0])).resize(400,400,{fit:'inside'}).jpeg({quality:87}).toBuffer()).toString('base64')};
   }
   need(a.action==='make'&&!c.busy&&!c.sent,'此批已提交，请检查修图记录。');
-  need(number(a.width)&&number(a.height)&&(a.depth===undefined||a.depth===0||number(a.depth)),'请核实商品宽、高（厘米）。不清楚的厚度请留空。');
+  const deferred=!!chat&&a.deferSize===true;
+  need(deferred||number(a.width)&&number(a.height)&&(a.depth===undefined||a.depth===0||number(a.depth)),'请核实商品宽、高（厘米）。不清楚的厚度请留空。');
   need(typeof a.common==='string'&&a.common.length<=1000&&typeof a.ink==='string'&&/^#[a-f0-9]{6}$/i.test(a.ink),'请核对颜色和整套要求。');
   need(typeof a.logo==='string'&&a.logo.length<4500000,'请上传清晰的单色标志。');
   c.busy=true;
@@ -138,12 +144,12 @@ export async function tradeRequest(a,thread,api,chat){
     const {svg}=await vectorize(logo);
     const alpha=await sharp(Buffer.from(svg)).ensureAlpha().extractChannel('alpha').stats();
     need(alpha.channels.at(-1).min<5&&alpha.channels.at(-1).max>120,'LOGO 必须有透明背景和清晰图形。');
-    const labels=items.map((v,i)=>{const s=v.color.replace(/[^一-龥]/g,'').slice(0,5);return (s||'款式')+'单品'}).concat(['使用场景','丝印效果','英文尺寸','展示首图']);
+    const labels=items.map((v,i)=>{const s=v.color.replace(/[^一-龥]/g,'').slice(0,5);return (s||'款式')+'单品'}).concat(['使用场景','丝印效果',...(deferred?[]:['英文尺寸']),'展示首图']);
     const n=items.length,ids=labels.map(()=>randomUUID());
     const target=a.target??ids.length-1;
     need(Number.isInteger(target)&&target>=0&&target<ids.length,'请选择回传图片。');
     const setPlan={labels,returnIndex:target,trade:true};
-    const dims=[a.width,a.height,a.depth].filter(Boolean);
+    const dims=deferred?[]:[a.width,a.height,a.depth].filter(Boolean);
     const model=[];
     for(const item of items)model.push((await getAsset(item)).toString('base64'));
     if(chat)need(new Set(model).size===items.length,'多款共用同一张实拍，请逐款核实原图，未提交生图。');
@@ -151,12 +157,13 @@ export async function tradeRequest(a,thread,api,chat){
     try{
       for(const [i,id] of ids.entries()){
         const goal=i<n?'从此款实拍中提取一个商品，纯白背景正面平视居中。去掉人物、广告及尺寸标注，保留本款原色、比例、接缝与全部配件。所有颜色采用同一机位和构图。':i===n?'只做第一款商品的独立真实使用场景，保证真实尺寸关系，去掉原图标注和广告，不加字。':'由已核实的成品本地合成，不调用模型。';
-        const text=labels[i]+'。'+goal+' 产品主体宽 '+a.width+' cm，高 '+a.height+' cm'+(a.depth?'，厚 '+a.depth+' cm':'')+'。';
+        const text=labels[i]+'。'+goal+(deferred?' 按实拍保留商品比例，不加尺寸或文字。':
+          ' 产品主体宽 '+a.width+' cm，高 '+a.height+' cm'+(a.depth?'，厚 '+a.depth+' cm':'')+'。');
         const annotations=JSON.stringify([{tool:'rectangle',points:[[0,0],[1,1]],text,batchIds:ids,setPlan}]);
         await api.prepare({id,source:model[i]||model[0],name:'1688-'+c.offer+'-'+labels[i],instruction:a.common,annotations,forceNew:true},thread);
         prepared.push(id);
       }
-      await writeFile(path.join(api.directory(ids[0]),'trade.json'),JSON.stringify({offer:c.offer,chat:!!chat,flat:/帆布袋|手提袋|帆布包|无纺布袋/.test(c.title),ids,labels,dims,ink:a.ink,svg,n,thread}),{flag:'wx',mode:0o600});
+      await writeFile(path.join(api.directory(ids[0]),'trade.json'),JSON.stringify({offer:c.offer,chat:!!chat,deferred,flat:/帆布袋|手提袋|帆布包|无纺布袋/.test(c.title),ids,labels,dims,ink:a.ink,svg,n,thread}),{flag:'wx',mode:0o600});
       // A chat plan is created by the active conversation itself. Only the
       // manual canvas flow needs a separate ui/message delivery receipt.
       for(const id of ids){
@@ -221,7 +228,7 @@ export async function tradeStage(job,loadJob){
   const plan=await readTrade(root);
   const index=plan.ids.indexOf(job.id);
   need(index>=0 && plan.thread===job.saved.thread && JSON.stringify(plan.ids)===JSON.stringify(ids) &&
-    JSON.stringify(plan.labels)===JSON.stringify(setPlan.labels) && plan.ids.length===plan.n+4,'请检查本套外贸商品的原单。');
+    JSON.stringify(plan.labels)===JSON.stringify(setPlan.labels) && plan.ids.length===plan.n+(plan.deferred?3:4),'请检查本套外贸商品的原单。');
   return {index,plan};
 }
 // Only lift the contiguous, nearly neutral studio background. Never whiten
@@ -372,7 +379,7 @@ export async function composeTrade(id,thread,api,placement,proof=false){
   const scene=await readFile(files[t.n]);
   const base=whites[0],box=await silhouette(base,t.flat);
   const printed=await inkPrint(base,box,t.svg,t.ink,placement);
-  const results=[printed,await measurements(base,box,t.dims),await cover(whites,scene,members[t.n+1].result?await readFile(files[t.n+1]):printed,box.pale)];
+  const results=[printed,...(t.deferred?[]:[await measurements(base,box,t.dims)]),await cover(whites,scene,members[t.n+1].result?await readFile(files[t.n+1]):printed,box.pale)];
   if(proof){
     const paths=[];
     for(const [i,result] of results.entries()){
@@ -386,7 +393,7 @@ export async function composeTrade(id,thread,api,placement,proof=false){
     if(j.result)continue;
     const temp=path.join(j.dir,randomUUID()+'.png');
     await writeFile(temp,result,{mode:0o600,flag:'wx'});
-    try{await api.finish({id:j.id,candidatePath:temp,detailReview:['以矢量轮廓单色丝印，复核墨色和位置','根据确认的厘米数换算英寸','取本套已完成的成品排版'][i]},thread,true)}
+    try{await api.finish({id:j.id,candidatePath:temp,detailReview:['以矢量轮廓单色丝印，复核墨色和位置',...(t.deferred?[]:['根据确认的厘米数换算英寸']),'取本套已完成的成品排版'][i]},thread,true)}
     finally{await rm(temp,{force:true})}
   }
   return {chat:t.chat,ids:t.ids,labels:t.labels,files,returnIndex:root.annotations[0].setPlan.returnIndex,inches:t.dims.map(inches)};

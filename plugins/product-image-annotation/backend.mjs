@@ -1104,7 +1104,7 @@ async function finish({ id, candidatePath, detailReview, inspectionId, partResul
   if (splitOrder(job)) edit.squareOutput=true;
   const trade=suite(job)&&job.annotations[0].setPlan.trade===true ? await tradeStage(job,loadJob) : null;
   if(trade){
-    // Only the internal compositor can finish the final three jobs. A verified
+    // Only the internal compositor can finish the derived jobs. A verified
     // product set can be reframed as a square even if its SKU photo is not.
     const {index,plan}=trade;
     if((index>plan.n)!==localComposition)throw Error('请用本套首单合成丝印、尺寸和展示首图。');
@@ -1128,8 +1128,9 @@ async function finish({ id, candidatePath, detailReview, inspectionId, partResul
   // Reframed cutouts and composed layouts don't share the source photo's coordinates.
   const quality=await assessResult(image,edit,job.annotations,trade?[]:job.saved?.details,trade?undefined:parts);
   if(trade){
-    const note=job.annotations[0],remain=note.batchIds.length-note.batchIds.indexOf(id);
-    quality.trade=remain===1?'整套合成 · 核对版式':remain===2?'英寸换算 · 核对尺寸':remain===3?'矢量印花 · 核对位置':remain===4?'场景 · 核对使用方式':'白底单品 · 核对实拍';
+    const label=trade.plan.labels[trade.index];
+    quality.trade=({'展示首图':'整套合成 · 核对版式','英文尺寸':'英寸换算 · 核对尺寸',
+      '丝印效果':'矢量印花 · 核对位置','使用场景':'场景 · 核对使用方式'})[label]||'白底单品 · 核对实拍';
   }
   if (job.mode === 'scene-local') quality.mode = job.mode;
   if (protection) quality.protection=protection;
@@ -1190,7 +1191,7 @@ async function respond({ method, params = {} }) {
         case 'trade_product_set':return success('外贸套图',await tradeRequest(args,thread,{prepare,directory,claimSend}));
         case 'compose_trade_set':{
           const pack=await composeTrade(args.id,thread,{loadJob,finish,outputName},args.placement,args.proof);
-          if(pack.proof)return success('请放大检查以下三份预览，再按相同位置合成。\n'+pack.files.join('\n'),pack);
+          if(pack.proof)return success('请放大检查以下预览，再按相同位置合成。\n'+pack.files.join('\n'),pack);
           if(pack.chat)Object.assign(pack,await deliverChat(pack,directory(args.id)));
           return success('外贸套图已生成。请接着调用 open_product_image_annotation，传本次合成的 id 和 view=gallery 一次展示本套逐图修改入口。保留回传图和下载链接。\n'+JSON.stringify(pack),pack);
         }
