@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const version = '0.4.46';
+  const version = '0.4.48';
   const windowsKeys = /^Win/i.test(navigator.userAgentData?.platform || navigator.platform);
   for (const id of ['primary','followSend']) $(id).setAttribute('aria-keyshortcuts', windowsKeys ? 'Control+Enter' : 'Meta+Enter');
   $('canvasVersion').textContent = 'v' + version;
@@ -3453,16 +3453,19 @@
     const send=(action,args)=>callTool('trade_product_set',{action,...args},action==='make'?270000:40000).then(r=>r.structuredContent);
     function update(){
       const n=selected.size,a=num('trWidth'),b=num('trHeight'),d=num('trDepth'),len=$('trCommon').value.length;
-      const labels=[...selected.keys()].map(i=>group.items[i].color+' · 白底').concat('使用场景','丝印效果','英文尺寸','展示首图');
+      const long=$('trSize').value==='long',length=num('trLength');
+      $('trLong').hidden=!long;$('trBox').hidden=long;
+      $('trDegrees').hidden=$('trAngle').value!=='custom';
+      const labels=[...selected.keys()].map(i=>group.items[i].color+' · 白底').concat('使用场景',$('trMethod').value==='单色丝印'?'丝印效果':$('trMethod').value+'效果','英文尺寸','展示首图');
       const previous=$('trTarget').selectedOptions[0]?.textContent;
       $('trTarget').replaceChildren(...labels.map((x,i)=>new Option(x,String(i))));
       $('trTarget').selectedIndex=labels.includes(previous)?labels.indexOf(previous):labels.length-1;
       $('trLimit').textContent=len+' / 1000';
       $('trPrimary').textContent=n?'主款 · '+group.items[selected.keys().next().value].color:'请选择款式';
-      $('trHint').textContent=a&&b?'请看实拍确认单位和方向 · '+[a,b,d].filter(Boolean).map(x=>(x/2.54).toFixed(2)+'"').join(' × '):'请根据实物补充宽和高，未提供的厚度留空。';
-      $('trCost').textContent=n+' 张白底 + 场景、丝印、尺寸、首图 · 调用生图 '+(n+1)+' 次';
+      $('trHint').textContent=long?(length>0?'LENGTH  '+(length/2.54).toFixed(2)+'"':'请输入确认的长度，其他尺寸不推测。'):a&&b?'请看实拍确认单位和方向 · '+[a,b,d].filter(Boolean).map(x=>(x/2.54).toFixed(2)+'"').join(' × '):'请根据实物补充宽和高，未提供的厚度留空。';
+      $('trCost').textContent=n+' 张白底 + 场景、印花、尺寸、首图 · 调用生图 '+(n+1)+' 次';
       submit.textContent='生成 '+(n+4)+' 张';
-      submit.disabled=saving||!n||!logo||len>1000||!(a>0&&b>0)||d<0||[a,b,d].some(k=>k>10000)||[...selected.keys()].some(i=>!previews.has(i));
+      submit.disabled=saving||!n||!logo||len>1000||(long?!(length>0&&length<=10000):!(a>0&&b>0)||d<0||[a,b,d].some(k=>k>10000))||(!$('trDegrees').hidden&&(!$('trDegrees').value||Math.abs(num('trDegrees'))>360))||[...selected.keys()].some(i=>!previews.has(i));
     }
     async function toggle(i,btn){
       if(saving)return;
@@ -3492,7 +3495,7 @@
         }
       }catch(e){
         if(epoch===selection&&selected.has(item)&&!previews.has(item)){
-          selected.get(item).setAttribute('aria-pressed','false');selected.delete(item);
+          // Keep failed selections visible and block incomplete submission.
           if(key===previewId){$('trPhoto').removeAttribute('src');$('trShown').textContent='读取失败，请重选'}
           err(group.items[item].color+' · '+e.message);
         }
@@ -3509,7 +3512,11 @@
         const btn=document.createElement('button');
         btn.textContent=v.color;btn.title=v.name;btn.setAttribute('aria-pressed','false');btn.onclick=()=>toggle(i,btn);return btn;
       }));
-      list.firstElementChild.click();
+      const pen=/圆珠笔|签字笔|钢笔|中性笔/.test(info.title);
+      $('trSize').value=pen?'long':'box';$('trLength').value='';
+      $('trPosition').value=pen?'笔杆中部':'正面居中';
+      if(group.items.length<=16){for(const btn of list.children)btn.click();const key=previewId;previewQueue.then(()=>{if(key===previewId&&previews.has(0)){$('trPhoto').src=previews.get(0);$('trShown').textContent='预览 · '+group.items[0].color}})}
+      else list.firstElementChild.click();
     }
     // Only transfer the product number, title, and variant names/photos to the local tool.
     // The selected page stays inert. Do not load scripts, forms, page cookies or session data.
@@ -3557,7 +3564,7 @@
         $('trResume').hidden=!/^https:\/\/detail\.1688\.com\/offer\/\d{6,18}\.html(?:[?#]\S*)?$/i.test(v);
         notice(e instanceof SyntaxError?'款式数据不完整，请重新保存商品页。':e.message,true);
       }
-      finally{find.disabled=false;find.textContent='手动选款'}
+      finally{find.disabled=false;find.textContent='五项设置'}
     }
     const auto=$('trAuto');
     let handed='',watchTimer;
@@ -3598,7 +3605,7 @@
       auto.textContent='提交中…';
       const since=Date.now(),revision=change;
       try{
-        const text='请直接在当前聊天用 prepare_1688_trade_set 按外贸模板制作整套图，先核对款式图，缺项一次问齐，资料齐全后直接生成并逐张交付，无需打开画布。商品链接 https://detail.1688.com/offer/'+id+'.html';
+        const text='请直接在当前聊天用 prepare_1688_trade_set 按外贸模板制作整套图，自动包含全部配色与五金款。仅补印刷工艺、位置、方向、LOGO 颜色、产品尺寸，复用已授权的标志。先核对款式图，缺项一次问齐，资料齐全后直接生成并逐张交付，无需打开画布。商品链接 https://detail.1688.com/offer/'+id+'.html';
         handed=id;
         const response=await request('ui/message',{role:'user',content:[{type:'text',text}],_meta:{'openai/message':{target:'active',send:true}}});
         if(!response||response.isError)throw Error();
@@ -3622,7 +3629,7 @@
     $('trClose').onclick=()=>{if(!saving)dlg.close()};
     dlg.oncancel=e=>{if(saving)e.preventDefault()};
     $('trGroup').onchange=chooseGroup;
-    for(const k of ['trWidth','trHeight','trDepth','trCommon'])$(k).oninput=update;
+    for(const k of ['trWidth','trHeight','trDepth','trCommon','trSize','trLength','trAngle','trDegrees','trMethod','trPosition'])$(k).oninput=update;
     $('trUpload').onclick=()=>$('trFile').click();
     dlg.onclose=()=>{++selection;++logoId};
     $('trFile').onchange=e=>{
@@ -3660,11 +3667,13 @@
       let ticket;
       try{
         ticket=await send('make',{token:info.token,group:num('trGroup'),indices:[...selected.keys()],logo,
-          ink:$('trInk').value,width:num('trWidth'),height:num('trHeight'),depth:num('trDepth'),target:num('trTarget'),common:$('trCommon').value});
+          ink:$('trInk').value,process:$('trMethod').value,position:$('trPosition').value,
+          angle:$('trAngle').value==='custom'?num('trDegrees'):num('trAngle'),
+          ...($('trSize').value==='long'?{length:num('trLength')}:{width:num('trWidth'),height:num('trHeight'),depth:num('trDepth')}),target:num('trTarget'),common:$('trCommon').value});
         const {ids,count,labels}=ticket;
         const text=['请用 $product-image-annotation:product-image-workbench 执行外贸套图。以下 '+count+' 张各调用内置 ImageGen 一次。每张 read_product_image_edit 后逐张检查原图与近景，带 parts 复读，独立生成，检查后用 inspectionId 和 partResults 调用 finish_product_image_edit。白底款对齐第一张构图。已有终稿跳过。',
           ...ids.slice(0,count).map((id,i)=>labels[i]+' '+id),
-          '未完成的单据标记失败并说明原因，禁止改画已完成单。全部通过后用第一条单号调用 compose_trade_set，生成丝印、尺寸和首图。列出每个独立文件的下载链接，只展示指定的第 '+(ticket.target+1)+' 张。'].join('\n');
+          '未完成的单据标记失败并说明原因，禁止改画已完成单。全部通过后用第一条单号调用 compose_trade_set，沿用所选工艺、位置与方向，生成印花、尺寸和首图。列出每个独立文件的下载链接，只展示指定的第 '+(ticket.target+1)+' 张。'].join('\n');
         const response=await request('ui/message',{role:'user',content:[{type:'text',text}],_meta:{'openai/message':{target:'active',send:true}}});
         if(response?.isError){
           await Promise.allSettled(ids.map(id=>callTool('set_product_image_edit_status',{id,status:'failed',reason:'本次提交未被对话接收，请先核对聊天。',onlyIfPrepared:true})));
