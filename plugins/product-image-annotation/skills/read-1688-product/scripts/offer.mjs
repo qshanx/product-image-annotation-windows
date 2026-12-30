@@ -84,8 +84,8 @@ export function offerFields(doc,offer){
   };
 }
 
-function catalog(doc,offer){
-  const {title,props,mainImages}=offerFields(doc,offer);
+function catalog(fields,offer){
+  const {title,props,mainImages}=fields;
   const axes=[],items=[];
   need(props.length<=20,'商品属性分组过多，请在浏览器分组查看。');
   for(const p of props){
@@ -134,23 +134,29 @@ function pageOf(c,{filter='',offset=0,limit=24},source){
 
 // Follow-up questions on one product reuse its public fields, never a canvas token or a saved page.
 const recent=new Map();
+// A plan may reuse only a recently verified page from the very same chat.
+export function recentOffer(thread,offer){
+  const entry=thread&&recent.get(thread+':'+offer);
+  if(entry&&Date.now()-entry.time<300000)return entry.fields;
+}
 export async function readProduct(args,thread,savedPage){
   need(args&&Object.keys(args).every(k=>['url','filter','limit','offset','refresh'].includes(k)),'只支持查询商品资料。');
   const {url,filter='',offset=0,limit=24,refresh=false}=args;
   need(typeof filter==='string'&&filter.length<=100&&Number.isInteger(offset)&&offset>=0&&offset<=5000&&
     Number.isInteger(limit)&&limit>=1&&limit<=50&&typeof refresh==='boolean','筛选、页数或刷新参数无效。');
   const offer=offerNumber(url);
-  if(savedPage!==undefined)return pageOf(catalog(savedPage,offer),args,'saved');
+  if(savedPage!==undefined)return pageOf(catalog(offerFields(savedPage,offer),offer),args,'saved');
   const key=thread+':'+offer;
   const now=Date.now();
   for(const [id,row] of recent)if(now-row.time>=300000)recent.delete(id);
   if(!refresh&&thread&&recent.has(key))return pageOf(recent.get(key).info,args,'recent');
   recent.delete(key);
   try{
-    const info=catalog(await publicPage(offer),offer);
+    const fields=offerFields(await publicPage(offer),offer);
+    const info=catalog(fields,offer);
     if(thread&&info.items.length){
       if(recent.size>=16)recent.delete(recent.keys().next().value);
-      recent.set(key,{time:now,info});
+      recent.set(key,{time:now,info,fields});
     }
     return pageOf(info,args,'public');
   }catch(e){
