@@ -16,7 +16,7 @@ description: 普通聊天收到单条 1688 详情链接（包括只有链接）�
 3. 仅用本次用户明确提供或本对话授权沿用的透明单色标志。由 Agent 把附件复制到本计划 logoSlot 对应文件名（不创建链接、不移动原件），小型 SVG 可直接传 logoSvg 源码。网页商标、别单文件不能当客户 LOGO。ink 为用户指定的六位色值，process 为单色丝印，模板已指定工艺时无需重复确认。其他工艺说明限制。整套补充写 common。只有 missing 经查图仍无依据时才把欠缺项一次问全。不要反复确认已给参数。跨聊天不复用授权。
 4. 资料齐全直接以同一 token 调 action=create。只做 modelJobs（每个颜色一张白底和第一款一个场景），其余由工具合成。状态 existing 先查已有订单，禁止重复生成，只有用户明确另做一套才传 newSet=true。状态 missing 或 needs_browser 不花生图次数。
 5. 各单先用 read_product_image_edit 读原图和近景，按实际部件带 parts 复读并保留 inspectionId。用内置 ImageGen 编辑 referenced_image_paths，先查看干净底图，其他同款颜色参考首张已核实构图。逐张核对原图与候选的比例、颜色、材质、接缝、配件、原有印字和清晰度。仅当用户指定才可去掉产品原标志。场景自然，白底干净，各单不带新印花。修复不合格的单张一次，仍有误标 failed 并说明。按实际检查结果用 finish_product_image_edit 回贴。
-6. 先看首张白底，传 compose_trade_set 的 id=firstId 和 proof=true。给出在整张白底内归一化的 placement（x,y 为左上，w,h 为宽高），避开手柄、接缝和原印字。复看三张预览，必要时调整印区，确认后原参数去掉 proof 正式合成。尺寸按 2.54 cm/英寸，使用 " 标注，1000×1000 白底首图不加装饰文字。只展示指定一张（returnIndex 从 0 数），给 archive 整套及 files 每张下载链接，交代真实生成与合成内容。不自动发给第三方。
+6. 先看首张白底，传 compose_trade_set 的 id=firstId 和 proof=true。给出在整张白底内归一化的 placement（x,y 为左上，w,h 为宽高），避开手柄、接缝和原印字。复看三张预览，必要时调整印区，确认后原参数去掉 proof 正式合成。尺寸按 2.54 cm/英寸，使用 " 标注，1000×1000 白底首图不加装饰文字。正式合成通过后，调用一次 open_product_image_annotation，传 id=firstId、view=gallery，在聊天中展示每张终稿及其「修改这张」按钮。正文仍只展示指定一张（returnIndex 从 0 数），给 archive 整套及 files 每张下载链接，交代真实生成与合成内容。不自动发给第三方。
 
 ## 读取
 

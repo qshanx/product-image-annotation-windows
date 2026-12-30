@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const version = '0.4.45';
+  const version = '0.4.46';
   const windowsKeys = /^Win/i.test(navigator.userAgentData?.platform || navigator.platform);
   for (const id of ['primary','followSend']) $(id).setAttribute('aria-keyshortcuts', windowsKeys ? 'Control+Enter' : 'Meta+Enter');
   $('canvasVersion').textContent = 'v' + version;
@@ -313,7 +313,9 @@
   let transmitting = false;
   let pollTimer;
   let loadingStatus = false;
-  let hostId;
+  let hostId, hostGallery = false, galleryOrigin, gallerySelection;
+  let interacted = false;
+  for (const event of ['pointerdown','keydown','input','paste','drop']) listen(document,event,() => { interacted = true; });
 
   function notice(text = '', error = false) {
     $('notice').textContent = text;
@@ -490,7 +492,7 @@
     $('drop').disabled = importing > 0;
     $('beginBatch').disabled = $('vecBegin').disabled = importing > 0 || Boolean(waitingLogo);
     $('newImage').hidden = view === 'empty';
-    $('newImage').disabled = busy || transmitting || importing > 0 || pendingReferences > 0 || Boolean(gesture || adjustment || pan || touchTransform) || (embedded && !connected);
+    $('allResults').disabled = $('newImage').disabled = busy || transmitting || importing > 0 || pendingReferences > 0 || Boolean(gesture || adjustment || pan || touchTransform) || (embedded && !connected);
     for (const name of ['editAgain', 'editResult']) $(name).disabled = busy || transmitting;
     $('showResult').disabled = $('showComparison').disabled = !recordImages.result;
     $('previous').disabled = busy || transmitting;
@@ -515,9 +517,11 @@
     $('compare').hidden = next !== 'run';
     $('saveStatus').hidden = true;
     $('discardDraft').hidden = !embedded || view !== 'editor';
-    for (const name of ['empty', 'editor', 'run']) $(name).hidden = name !== view;
+    $('galleryBack').hidden = next !== 'editor' || !galleryOrigin || photo?.from?.id !== gallerySelection;
+    if (next !== 'gallery') $('galleryGrid').replaceChildren();
+    for (const name of ['empty', 'editor', 'run', 'gallery']) $(name).hidden = name !== view;
     const image = view === 'run' ? record : photo;
-    $('fileName').hidden = view === 'empty' || !image;
+    $('fileName').hidden = view === 'empty' || view === 'gallery' || !image;
     $('fileName').textContent = image ? image.name + ' · ' + image.width + ' × ' + image.height : '';
     $('fileName').title = $('fileName').textContent;
     $('fileName').parentElement.title = $('fileName').textContent;
@@ -1513,6 +1517,12 @@
 
   function editPhoto(next, items = [], extras = [], instruction = '') {
     ++change;
+    // Replacing a final must not reuse the slot keyed to the previous result.
+    if (slot && slot === photo?.from?.id && (next.from?.id !== slot || next.from.asset !== 'result')) {
+      slot = randomId();
+      revision = '';
+      storedPhoto = undefined;
+    }
     photo = next;
     references = extras;
     annotations = items.length === 1 && wholeImage(items[0]) && !items[0].text.trim() && instruction ? [] : structuredClone(items);
@@ -2792,9 +2802,12 @@
     if (event.source !== window.parent || event.data?.jsonrpc !== '2.0') return;
     const { id, result, error, method, params } = event.data;
     if (method === 'ui/notifications/host-context-changed') setTheme(params?.theme);
-    if (method === 'ui/notifications/tool-result' && params?.structuredContent?.id) {
-      hostId = params.structuredContent.id;
-      if (connected && !change && view === 'empty' && !busy) void showRecord(hostId);
+    const incoming = method === 'ui/notifications/tool-result' ? params?.structuredContent
+      : method === 'ui/notifications/tool-input' && params?.arguments?.view === 'gallery' ? params.arguments : null;
+    if (incoming?.id && !interacted && !hostId) {
+      hostId = incoming.id;
+      hostGallery = incoming.view === 'gallery';
+      if (connected && !busy && (hostGallery || (!change && view === 'empty'))) void openHostResult();
     }
     const callback = pending.get(id);
     if (!callback) return;
@@ -3986,6 +3999,7 @@
   }
 
   function renderRecord() {
+    $('browseResults').hidden = record?.status !== 'complete';
     const q=record.quality;
     $('quality').hidden=record.status!=='complete';
     $('quality').toggleAttribute('data-warning',!q || (!q.visible && !q.composed) || q.parts?.some(p=>p.status!=='符合'||p.weaker) || Boolean(q.landmarks?.some(p=>p.weaker)));
@@ -4344,6 +4358,111 @@
     }
   });
 
+  function openHostResult() {
+    return hostGallery ? showGallery(hostId) : showRecord(hostId);
+  }
+
+  async function showGallery(id) {
+    if (busy || transmitting || importing || pendingReferences || gesture || adjustment) return;
+    busy = true;
+    controls();
+    try {
+      if (view === 'editor') {
+        await flushDraft();
+        if ($('saveStatus').hasAttribute('data-error') || saveTimer) return;
+      }
+      if (view === 'run' && followDraft?.dirty) {
+        await followDraft.saving;
+        if (followDraft.failed) throw Error('续修草稿未保存，请先重试。');
+      }
+      ++change; // Stop an in-flight default draft or history restore before it can replace the requested set.
+      const job = await getJob(id);
+      const note = job.annotations[0] || {};
+      const batch = note.batchIds;
+      const ids = Array.isArray(batch) && batch.includes(id) && batch.length <= 20 ? batch : [id];
+      const labels = note.setPlan?.labels || note.batchLabels || [];
+      galleryOrigin = id;
+      const generation = ++change;
+      show('gallery');
+      notice();
+      $('galleryCount').textContent = ids.length + ' 张';
+      const grid = $('galleryGrid');
+      grid.replaceChildren();
+      const cells = ids.map((key,i) => {
+        const card = document.createElement('figure'), caption = document.createElement('figcaption');
+        const img = document.createElement('img'), label = document.createElement('span');
+        const title = labels[i] || (ids.length === 1 ? '终稿' : '成图');
+        label.textContent = (i+1) + ' · ' + title;
+        label.title = title;
+        img.alt = title;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.disabled = true;
+        button.textContent = '载入中…';
+        button.setAttribute('aria-label','修改这张 · 第 '+(i+1)+' 张 '+title);
+        caption.append(label,button);
+        card.append(img,caption);
+        grid.append(card);
+        async function load() {
+          try {
+            const item = key === id ? job : await getJob(key);
+            if (item.id !== key || item.status !== 'complete') throw Error('这张图还未完成。');
+            const url = imageUrl(await callTool('get_product_image_edit_asset',{id:key,asset:'result',mode:'thumbnail'}));
+            if (generation !== change) return;
+            img.src = url;
+            await img.decode();
+            button.textContent = '修改这张';
+            button.onclick = () => editFinal(item, label.textContent, button);
+          } catch (error) {
+            button.textContent = '重新加载';
+            button.title = error.message;
+            button.setAttribute('aria-label','重新加载第 '+(i+1)+' 张');
+            button.onclick = () => showGallery(id);
+          }
+          button.disabled = false;
+        }
+        return load;
+      });
+      // Bound concurrent reads even for a large batch. Each card works as soon as it loads.
+      const worker = async () => {
+        while (generation === change && cells.length) await cells.shift()();
+      };
+      void Promise.all([worker(),worker(),worker()]);
+      window.scrollTo(0,0);
+      grid.children[ids.indexOf(gallerySelection)]?.scrollIntoView({block:'nearest'});
+    } catch (error) { notice(error.message,true); }
+    finally { busy = false; controls(); }
+  }
+
+  async function editFinal(job, label, button) {
+    if (busy || view !== 'gallery') return;
+    busy = true;
+    button.setAttribute('aria-busy','true');
+    button.textContent = '正在打开…';
+    controls();
+    const generation = change;
+    try {
+      gallerySelection = job.id;
+      $('editingName').textContent = label;
+      // Use the order ID as a private draft slot. Saving a different card must never replace it.
+      if (await restoreDraft(job.id) || change !== generation) return;
+      const url = await recordPreview(job.id,'result');
+      if (generation !== change) return;
+      slot = job.id;
+      revision = '';
+      storedPhoto = undefined;
+      editPhoto({url, ...resultDimensions(job), name:job.name, from:{id:job.id,asset:'result'}});
+    } catch (error) { notice(error.message,true); }
+    finally {
+      button.removeAttribute('aria-busy');
+      button.textContent = '修改这张';
+      busy = false;
+      controls();
+    }
+  }
+  $('allResults').onclick = () => showGallery(galleryOrigin);
+  $('browseResults').onclick = () => showGallery(record.id);
+
   async function keepEditing(useResult) {
     const asset = useResult ? 'result' : 'source';
     const current = record;
@@ -4673,7 +4792,7 @@
       canDownload = Boolean(host?.hostCapabilities?.downloadFile);
       controls();
       if (view !== 'empty' || change) { void flushDraft(); return; }
-      if (hostId) await showRecord(hostId);
+      if (hostId) await openHostResult();
       else {
         if (await restoreDraft() || change) {
           if (view === 'editor') {
