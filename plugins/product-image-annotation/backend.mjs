@@ -146,8 +146,8 @@ const tools = [
   {
     name: 'open_product_image_annotation',
     title,
-    description: '在当前 Codex 对话打开商品图标注画布。提供标注单编号可打开指定历史单。',
-    inputSchema: input({ id: string }),
+    description: '在当前 Codex 对话打开商品图标注画布。提供标注单编号可打开指定历史单。交付单张或整套终稿时，传任一对应单号 id 和 view=gallery，一次展示同批图片和逐图修改按钮。',
+    inputSchema: input({ id: string, view: choice('gallery') }),
     annotations: readOnly,
     _meta: {
       ui: { resourceUri },
@@ -194,7 +194,7 @@ const tools = [
     name: 'get_product_image_edit_asset',
     description: '读取标注单的预览或终稿文件。',
     inputSchema: input({
-      id: string, asset: choice('source', 'result', 'reference'), mode: choice('preview', 'download', 'detail'), index: refIndex, offset: { type:'integer',minimum:0 },
+      id: string, asset: choice('source', 'result', 'reference'), mode: choice('preview', 'download', 'detail', 'thumbnail'), index: refIndex, offset: { type:'integer',minimum:0 },
     }, ['id', 'asset', 'mode']),
     annotations: readOnly,
     _meta: appOnly,
@@ -756,6 +756,13 @@ async function asset({ id, asset, mode, index = 0, offset }, thread) {
       return success('已读取原尺寸细节', {offset, next:offset+bytesRead, size, data:bytes.toString('base64')});
     } finally { await handle.close(); }
   }
+  if (mode === 'thumbnail') {
+    if (!thread || job.saved?.thread !== thread || asset !== 'result' || !job.result)
+      throw Error('当前对话没有这张终稿。');
+    const thumb = await sharp(filename, {limitInputPixels:maxEditPixels})
+      .resize(640,640,{fit:'inside',withoutEnlargement:true}).webp({quality:88}).toBuffer();
+    return {content:[{type:'image',mimeType:'image/webp',data:thumb.toString('base64')}]};
+  }
   if (mode === 'preview') {
     // Use the identical final file for preview and download when it fits the panel.
     if ((asset === 'result' && job.result?.size <= maxBytes) ||
@@ -1185,7 +1192,7 @@ async function respond({ method, params = {} }) {
           const pack=await composeTrade(args.id,thread,{loadJob,finish,outputName},args.placement,args.proof);
           if(pack.proof)return success('请放大检查以下三份预览，再按相同位置合成。\n'+pack.files.join('\n'),pack);
           if(pack.chat)Object.assign(pack,await deliverChat(pack,directory(args.id)));
-          return success('外贸套图已生成。只展示回传图，其余列出独立文件链接。\n'+JSON.stringify(pack),pack);
+          return success('外贸套图已生成。请接着调用 open_product_image_annotation，传本次合成的 id 和 view=gallery 一次展示本套逐图修改入口。保留回传图和下载链接。\n'+JSON.stringify(pack),pack);
         }
         case 'open_product_vector':
           await openVector(thread,args.token,args.action);
@@ -1228,6 +1235,12 @@ async function respond({ method, params = {} }) {
         }
         case 'open_product_image_annotation': {
           checkForUpdate(active.version);
+          if (args.view === 'gallery') {
+            if (!thread || !args.id) throw Error('请在生成这些图片的对话中提供单号。');
+            const job = await loadJob(args.id, thread);
+            if (job.saved?.thread !== thread) throw Error('无法核对图片所属的对话。');
+            return success('已打开成图。可直接点击各图下方的「修改这张」。',{id:job.id,view:'gallery'});
+          }
           if (args.id) await loadJob(args.id, thread);
           return success('已打开商品图标注。', { ...(args.id && { id: args.id }) });
         }

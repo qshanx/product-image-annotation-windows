@@ -673,6 +673,19 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
 #setProgress button{font-size:12px;padding:4px 9px;min-height:32px}
 #setReceipt{font-size:12px;overflow-wrap:anywhere;width:100%;color:var(--accent)}
 @media(max-width:375px){#editor #quickSplit svg{display:none}#editor #quickSet{padding-inline:4px}#setRows>div{gap:3px;grid-template-columns:16px 88px minmax(0,1fr) 24px}}
+#galleryGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:20px 14px}
+#galleryGrid:has(figure:only-child){max-width:550px;margin:auto}
+#galleryGrid figure{min-width:0;margin:0}
+#galleryGrid img{width:100%;aspect-ratio:1;object-fit:contain;display:block;border-radius:12px;background:var(--shelf);border:1px solid var(--line)}
+#galleryGrid figcaption,#galleryHead,#galleryBack{display:flex;align-items:center;gap:8px}
+#galleryHead{justify-content:space-between;margin:4px 0 12px}
+#galleryGrid figcaption{margin-top:7px;justify-content:space-between}
+#galleryGrid span,#galleryBack span{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#galleryGrid button,#galleryBack button,#browseResults{color:var(--accent);background:var(--active);font-size:13px;font-weight:620;min-height:34px;flex:none}
+#galleryGrid button:hover,#galleryBack button:hover,#browseResults:hover{box-shadow:inset 0 0 0 1px var(--ring)}
+#galleryBack{margin-bottom:6px;flex:none}
+#galleryGrid button[aria-busy=true]{cursor:progress}
+#browseResults{margin-bottom:6px}
 </style>
 </head>
 <body>
@@ -815,6 +828,11 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
     <div class="importActions"><button id="beginBatch" class="outline" hidden>批量修图</button><button id="vecBegin" class="outline" hidden>LOGO 转矢量</button></div>
   </section>
   <canvas id="lens" hidden aria-hidden="true" width="264" height="264"></canvas>
+  <section id="gallery" aria-label="生成结果" hidden>
+    <div id="galleryHead"><h1>生成结果</h1><span class="small" id="galleryCount"></span></div>
+    <div id="galleryGrid"></div>
+  </section>
+  <nav id="galleryBack" hidden aria-label="切换成图"><button type="button" id="allResults">‹ 返回成图</button><span id="editingName"></span></nav>
   <section id="editor" aria-label="标注商品图" hidden>
     <div class="layout">
       <div class="board" id="editBoard">
@@ -900,6 +918,7 @@ header.top{position:sticky;top:0;z-index:3;gap:12px;padding:8px 14px;border-bott
   </section>
   <section id="run" hidden aria-label="修图结果">
     <div id="setProgress" hidden><span id="setSummary" role="status"></span><button type="button" id="setRetry" hidden>仅重试这张</button><button type="button" id="setSave" disabled>下载整套</button><div id="setReceipt" role="status"></div></div>
+    <button type="button" id="browseResults" hidden>查看成图与逐张修改</button>
     <nav id="batchBar" aria-label="同批商品" hidden></nav>
     <details id="quality" hidden><summary id="qualityTitle"></summary><div id="partReview"></div><span id="qualityDetails"></span></details>
     <div id="exportMessage" hidden>
