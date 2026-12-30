@@ -3028,7 +3028,7 @@
       const note=current.annotations[0], order=note?.setPlan?.trade&&note.batchIds;
       const text = order ? [
         '使用 $product-image-annotation:product-image-workbench 继续本套外贸商品。首单 '+order[0]+'。',
-        order.indexOf(id)<order.length-3 ? '只重试单号 '+id+'，先 read_product_image_edit 核对原图与近景，带 parts 复读，已有终稿请跳过。使用内置 ImageGen 后逐一验收，finish_product_image_edit 传 inspectionId 与 partResults。':'本张是本地合成图，不得调用生图。',
+        order.indexOf(id)<=note.setPlan.labels.indexOf('使用场景') ? '只重试单号 '+id+'，先 read_product_image_edit 核对原图与近景，带 parts 复读，已有终稿请跳过。使用内置 ImageGen 后逐一验收，finish_product_image_edit 传 inspectionId 与 partResults。':'本张是本地合成图，不得调用生图。',
         '其他单不重新生成。白底和场景均已完成时用首单调用 compose_trade_set。若仍缺图请指出缺项。'
       ].join('\n') : [
         '请用 $product-image-annotation:product-image-workbench 执行商品图修改。标注单 ' + id + '。',
@@ -3943,7 +3943,7 @@
       try{
         const item=id===record.id?record:await getJob(id);
         if(!button.isConnected || record?.id!==job.id || view!=='run')return false;
-        const composing=plan?.trade&&i>=ids.length-3&&item.status==='submitted';
+        const composing=plan?.trade&&i>plan.labels.indexOf('使用场景')&&item.status==='submitted';
         button.textContent=(isSet?(i+1)+' ':'')+label+' · '+(item.status==='complete'?'已完成':composing?'待合成':statuses[item.status]?.[0]||'待核实');
         if(item.status==='complete')button.dataset.done='1';
         if(item.status==='failed')return false;
@@ -4019,7 +4019,7 @@
     }
 
     const batch=record.annotations[0];
-    const toCompose=record.status==='submitted'&&batch?.setPlan?.trade&&batch.batchIds.slice(-3).includes(record.id);
+    const toCompose=record.status==='submitted'&&batch?.setPlan?.trade&&batch.batchIds.indexOf(record.id)>batch.setPlan.labels.indexOf('使用场景');
     const [label, details] = toCompose ? ['等待合成','白底图和使用场景完成后，自动合成丝印、尺寸和展示首图。']
       : statuses[record.status] ?? ['状态待核实', '请刷新状态。'];
     const pendingSend = record.status === 'prepared' && record.dispatchPending;

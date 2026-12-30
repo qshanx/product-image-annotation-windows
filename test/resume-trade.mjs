@@ -29,6 +29,13 @@ const api={root,directory:x=>path.join(root,x),async prepare(job){jobs.push(job)
 const plan=(args,thread='chat')=>prepareChat({action:'plan',...args},thread,api);
 const ink='#FFFFFF',processName='单色丝印';
 try{
+  const first=await plan({url,savedPage:page([black]),width:1,height:14},'switch');
+  const expanded=await plan({token:first.token,savedPage:page(),length:14},'switch');
+  assert.equal(expanded.selected.length,2);
+  assert.equal(expanded.length,14);
+  const box=await plan({token:first.token,width:1,height:14},'switch');
+  assert.equal(box.length,undefined);
+  assert.deepEqual(box.cm.slice(0,2),[1,14]);
   const missing=await plan({url,savedPage:page([{name:black.name}]),ink,process:processName,position:'笔杆中部',angle:0},'no-photo');
   const blocked=await plan({url,ink,process:processName,position:'笔杆中部',angle:0,common:'保留银色按键'});
   const fresh=await plan({url,savedPage:page()},'changed');

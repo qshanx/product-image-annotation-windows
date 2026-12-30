@@ -105,7 +105,8 @@ function setFields(p,fields,source){
         p.reselect=true;
       }else{
         form.group=info.groups.indexOf(current)+1;
-        form.variants=selection;
+        if(form.variants)form.variants=selection;
+        else if(current.items.length!==previous.items.length)delete form.returnImage;
       }
     }
     if(JSON.stringify(p.axes)!==JSON.stringify(axes))delete form.options;
@@ -318,6 +319,8 @@ export async function prepareChat(args,thread,api){
     if(args.group!==undefined&&form.group!==undefined&&args.group!==form.group){
       for(const k of ['variants','width','height','depth','length','returnImage','options'])delete form[k];
     }
+    if(args.length!==undefined)for(const k of ['width','height','depth'])delete form[k];
+    if(args.width!==undefined||args.height!==undefined||args.depth!==undefined)delete form.length;
     for(const k of formKeys)if(args[k]!==undefined)form[k]=args[k];
     if(args.variants!==undefined)next.reselect=false;
     next.logo=await logoInput(next,args.logoSvg);

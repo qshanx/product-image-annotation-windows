@@ -855,7 +855,7 @@ function suite(job) {
   return job.saved?.whole && !batchLabels && Array.isArray(ids) && ids.length>=2 && ids.length<=(plan?.trade?20:9) &&
     ids.includes(job.id) && new Set(ids).size===ids.length && ids.every(id=>typeof id==='string'&&jobPattern.test(id)) &&
     Array.isArray(plan?.labels) && plan.labels.length===ids.length &&
-    plan.labels.every(label=>typeof label==='string' && /^[一-龥]{2,8}$/.test(label)) &&
+    plan.labels.every(label=>typeof label==='string' && (plan.trade ? /^(?:[一-龥]{2,18}|UV 印刷效果)$/ : /^[一-龥]{2,8}$/).test(label)) &&
     (!plan.labels.includes('组合首图') || (plan.labels.indexOf('组合首图')===ids.length-1 &&
       ['白底主图','使用场景'].every(label=>plan.labels.includes(label)))) &&
     Number.isInteger(plan.returnIndex) && plan.returnIndex>=0 && plan.returnIndex<ids.length;
@@ -1130,7 +1130,7 @@ async function finish({ id, candidatePath, detailReview, inspectionId, partResul
   if(trade){
     const label=trade.plan.labels[trade.index];
     quality.trade=({'展示首图':'整套合成 · 核对版式','英文尺寸':'英寸换算 · 核对尺寸',
-      '丝印效果':'矢量印花 · 核对位置','使用场景':'场景 · 核对使用方式'})[label]||'白底单品 · 核对实拍';
+      '丝印效果':'矢量印花 · 核对位置','使用场景':'场景 · 核对使用方式'})[label]||(label.endsWith('效果')?'印刷效果 · 核对位置':'白底单品 · 核对实拍');
   }
   if (job.mode === 'scene-local') quality.mode = job.mode;
   if (protection) quality.protection=protection;
