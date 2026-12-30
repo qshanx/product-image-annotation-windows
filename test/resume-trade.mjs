@@ -29,6 +29,10 @@ const api={root,directory:x=>path.join(root,x),async prepare(job){jobs.push(job)
 const plan=(args,thread='chat')=>prepareChat({action:'plan',...args},thread,api);
 const ink='#FFFFFF',processName='单色丝印';
 try{
+  const measured=await plan({url,savedPage:page([sku('黑色 宽25高35cm',1)])},'changed-size');
+  const changed=await plan({token:measured.token,savedPage:page([sku('黑色 宽30高35cm',1)])},'changed-size');
+  assert.deepEqual(changed.cm.slice(0,2),[30,35]);
+  assert(changed.missing.some(x=>x.includes('重新确认')));
   const first=await plan({url,savedPage:page([black]),width:1,height:14},'switch');
   const expanded=await plan({token:first.token,savedPage:page(),length:14},'switch');
   assert.equal(expanded.selected.length,2);

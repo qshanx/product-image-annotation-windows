@@ -102,6 +102,7 @@ function setFields(p,fields,source){
       });
       if(!selection||selection.includes(0)||new Set(selection).size!==selection.length){
         for(const k of ['group','variants','returnImage'])delete form[k];
+        if(!current)for(const k of ['width','height','depth','length'])delete form[k];
         p.reselect=true;
       }else{
         form.group=info.groups.indexOf(current)+1;
