@@ -8,7 +8,7 @@ const catalogs=new Map();
 const need=(ok,msg)=>{if(!ok)throw Error(msg)};
 const number=x=>Number.isFinite(x)&&x>0&&x<=10000;
 // Only remove an identifiable colour. Unrecognised options must not share one set of dimensions.
-const colourWord=/(?:玫瑰红|橘红|胭脂粉|黄赭色|薄荷绿|米灰色|奶茶杏|月光银|曜石灰|樱花粉|卡其|咖啡|香槟金|玫瑰金|藏青|透明|(?:浅|深|亮|乳|纯|象牙|米|天|宝|酒|墨|军|草|雾霾|湖|海|炭|碳|本|原|藏|水|暗|大|玫|粉|橄榄)?[黑白灰红粉橙黄绿蓝紫棕咖褐青金银杏米茶驼橘彩])色?|(?:black|white|gr[ea]y|red|green|blue|pink|yellow|purple|orange|brown|khaki|beige|navy|silver|gold)\b/i;
+const colourWord=/(?:(?:黑|绿|灰|蓝|沙漠|丛林|数码|城市|荒漠|军绿|黑灰)迷彩|桔色|玫瑰红|橘红|胭脂粉|黄赭色|薄荷绿|米灰色|奶茶杏|月光银|曜石灰|樱花粉|卡其|咖啡|香槟金|玫瑰金|藏青|透明|(?:浅|深|亮|乳|纯|象牙|米|天|宝|酒|墨|军|草|雾霾|湖|海|炭|碳|本|原|藏|水|暗|大|玫|粉|橄榄)?[黑白灰红粉橙黄绿蓝紫棕咖褐青金银杏米茶驼橘彩])色?|(?:black|white|gr[ea]y|red|green|blue|pink|yellow|purple|orange|brown|khaki|beige|navy|silver|gold)\b/i;
 // Read an edge, not the first matching character inside a material or part such as 金属 or 茶隔.
 const colourEnd=new RegExp('(?:'+colourWord.source+')$','i');
 const colourStart=new RegExp('^(?:'+colourWord.source+')','i');

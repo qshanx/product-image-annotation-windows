@@ -2,7 +2,7 @@
   'use strict';
 
   const $ = id => document.getElementById(id);
-  const version = '0.4.48';
+  const version = '0.4.49';
   const windowsKeys = /^Win/i.test(navigator.userAgentData?.platform || navigator.platform);
   for (const id of ['primary','followSend']) $(id).setAttribute('aria-keyshortcuts', windowsKeys ? 'Control+Enter' : 'Meta+Enter');
   $('canvasVersion').textContent = 'v' + version;
@@ -3521,7 +3521,7 @@
     // Only transfer the product number, title, and variant names/photos to the local tool.
     // The selected page stays inert. Do not load scripts, forms, page cookies or session data.
     async function savedOffer(file){
-      if(file.size>12*1024*1024||!/\.html?$/i.test(file.name))throw Error('请选 12 MB 内另存的商品详情页 HTML。');
+      if(file.size>12*1024*1024||!/\.(?:html?|json)$/i.test(file.name))throw Error('请选择 12 MB 内的助手 JSON 或详情页 HTML。');
       const bytes=await file.arrayBuffer();
       const head=new TextDecoder().decode(bytes.slice(0,4096));
       const doc=new TextDecoder(/<meta[^>]*charset=["' ]*gb(2312|k|18030)/i.test(head)?'gb18030':'utf-8').decode(bytes);
