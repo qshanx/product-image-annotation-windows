@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "商品图标注 · 导入当前商品",
+  "version": "0.4.49",
+  "description": "本人打开并确认商品后，点击导出当前 1688 商品的公开款式和图片链接。",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "downloads"
+  ],
+  "action": {
+    "default_title": "导入当前商品",
+    "default_popup": "import.html"
+  }
+}

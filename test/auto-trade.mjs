@@ -51,6 +51,11 @@ try {
     const g=tradeGroups({title:'布袋',props:[{value:[row(name,1)]}]},id);
     assert(!g.groups[0].confirmed,name);
   }
+  const options=names=>tradeGroups({title:'收纳包',props:[{prop:'规格',value:names.map((n,i)=>row(n,i+1))}]},id).groups;
+  const colors=['黑色','灰色','桔色','黑迷彩','绿迷彩'];
+  assert.deepEqual(options(colors).map(g=>g.items.map(v=>v.name)),[colors]);
+  assert.equal(options(['大号黑迷彩','小号绿迷彩','大号桔色']).length,2);
+  assert.equal(options(['黑迷彩金属拉链','黑迷彩','绿迷彩']).length,2);
   const pixels=Buffer.alloc(25*3,250);
   for(const k of [6,7,8,11,13,16,17,18])pixels.fill(65,k*3,k*3+3);
   const src=await sharp(pixels,{raw:{width:5,height:5,channels:3}}).png().toBuffer();

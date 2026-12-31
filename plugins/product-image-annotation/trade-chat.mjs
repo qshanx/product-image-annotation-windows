@@ -1,4 +1,6 @@
 import path from 'node:path';
+import {homedir} from 'node:os';
+import {readdir} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {mkdir, lstat, open, readFile, rename, writeFile, rm} from 'node:fs/promises';
 import {constants} from 'node:fs';
@@ -21,6 +23,7 @@ export const chatTool={
     action:{type:'string',enum:['plan','resume','wait','create']},url:text,token:text,
     savedPage:{type:'string',maxLength:1048576,description:'同号的已保存商品页资料，仅取 offerId、offerTitle、skuProps、mainImage。'},
     browserFirst:{type:'boolean',description:'用户在浏览器核对或已打开商品页时先保留同号计划，不重复直连。'},
+    collector:{type:'boolean',description:'仅同号计划等待本人点击浏览器助手导出的新文件，配合 wait。'},
     seconds:{type:'integer',minimum:0,maximum:20,description:'wait 只等本计划的 offer.html，不轮询网站。'},
     deferSize:{type:'boolean',description:'仅用户明确同意暂缺尺寸图时设 true。'},
     photos:{type:'array',minItems:1,maxItems:16,items:{type:'object',additionalProperties:false,required:['slot','name'],
@@ -115,9 +118,31 @@ function setFields(p,fields,source){
   Object.assign(p,info,{axes,source,mainImages:fields.mainImages,reason:undefined,
     waiting:info.groups.length?undefined:'needs_photos',incomplete:!!axis?.value.some(v=>!imageLink(v?.imageUrl))});
 }
-async function savedFile(p,seconds){
+async function helperPage(p){
+  const dir=path.join(homedir(),'Downloads');
+  const names=await readdir(dir).catch(e=>{if(e.code==='ENOENT')return [];throw e});
+  const prefix='codex-1688-'+p.offer+'-';
+  const name=names.filter(n=>n.startsWith(prefix)&&/^[0-9]{13}[.]json$/.test(n.slice(prefix.length))).sort().pop();
+  if(!name)return;
+  const at=Number(name.slice(prefix.length,-5));
+  if(at<p.started||at< Date.now()-15*60*1000||at>Date.now()||at<=(p.importedAt||0))return;
+  const bytes=await privateFile(path.join(dir,name),1048576);
+  if(!bytes)return;
+  const data=JSON.parse(bytes.toString());
+  need(data?.format==='offer-v1'&&data.offerId===p.offer&&Array.isArray(data.skuProps)&&data.skuProps.length,'助手文件与当前商品不符。');
+  p.importedAt=at;
+  return JSON.stringify({offerId:p.offer,offerTitle:String(data.offerTitle||'').slice(0,120),skuProps:data.skuProps});
+}
+async function savedFile(p,seconds,collector){
   const until=Date.now()+seconds*1000;
   do{
+    if(collector){
+      const imported=await helperPage(p);
+      if(imported)return imported;
+      if(Date.now()>=until)return;
+      await sleep(Math.min(500,until-Date.now()));
+      continue;
+    }
     const file=pageSlot(p);
     const st=await lstat(file).catch(e=>{if(e.code!=='ENOENT')throw e});
     if(st&&st.size>0&&Date.now()-st.mtimeMs>=250){
@@ -133,9 +158,9 @@ async function refresh(p,args){
   if(doc!==undefined)need(typeof doc==='string'&&doc.length<=1048576,'请仅提供当前商品的公开规格。');
   if(args.action==='wait'){
     need(doc===undefined&&Number.isInteger(args.seconds??12)&&(args.seconds??12)>=0&&(args.seconds??12)<=20,'只可等待本计划的商品文件，最长 20 秒。');
-    doc=await savedFile(p,args.seconds??12);
+    doc=await savedFile(p,args.seconds??12,args.collector);
     if(doc===undefined)return;
-    source='file';
+    source=args.collector?'collector':'file';
   }
   if(doc!==undefined){
     const fields=offerFields(doc,p.offer);
@@ -208,7 +233,7 @@ async function loadPlan(args,thread,api){
   }
   const token=randomUUID(),folder=path.join(api.root,'.trade-input',token);
   await mkdir(folder,{recursive:true,mode:0o700});
-  const p={offer,token,thread,folder,form:{},groups:[],axes:[],mainImages:[]};
+  const p={offer,token,thread,folder,started:Date.now(),form:{},groups:[],axes:[],mainImages:[]};
   plans.set(token,p);expire(p);return p;
 }
 
@@ -289,6 +314,7 @@ function select(p,form){
 export async function prepareChat(args,thread,api){
   need(thread&&['plan','resume','wait','create'].includes(args.action),'请在本对话先读取或恢复套图。');
   need(args.browserFirst===undefined||(typeof args.browserFirst==='boolean'&&args.action==='plan'),'浏览器优先仅适用于 plan。');
+  need(args.collector===undefined||(args.action==='wait'&&typeof args.collector==='boolean'),'助手仅用于等待导入。');
   need(args.seconds===undefined||args.action==='wait','只有 wait 可指定等待时长。');
   need(args.action!=='create'||(!args.savedPage&&!args.photos),'补充资料后请先核图再创建。');
   need(Object.keys(args).every(k=>Object.hasOwn(chatTool.inputSchema.properties,k)),'计划包含不支持的参数。');
@@ -333,7 +359,7 @@ export async function prepareChat(args,thread,api){
       Object.assign(p,next);
       return {...basic,status:p.waiting,reason:p.reason,pageSlot:pageSlot(p),photoSlots:[slots(p)[0]],
         missing:[p.waiting==='needs_browser'?'同号商品页或所选款实拍':'本款可核对的实拍'],
-        note:'计划已保留。人完成验证后以同一 token 传同号公开字段，或明确完成后 resume 一次。可等待本计划的 offer.html 或按原款名补实拍，不必重发参数或截图。'};
+        note:'计划已保留。可在正常浏览器手动验证后点击「导入当前商品」，本对话用同一 token 和 action=wait、collector=true 接续。人完成验证后以同一 token 传同号公开字段，或明确完成后 resume 一次。可等待本计划的 offer.html 或按原款名补实拍，不必重发参数或截图。'};
     }
     const {group,g,variants,choices,items,missing}=select(next,form);
     form.group=group;
